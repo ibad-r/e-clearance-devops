@@ -1,0 +1,566 @@
+import { randomUUID } from "node:crypto";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import * as schema from "../../db/schema";
+import { connectTestDatabase, type TestDatabaseConnection } from "../../db/test-database";
+import { createEmployeeCaseService as createService } from "./employee.service";
+import {
+  questionnaireAnswersSchema,
+  questionnaireKeys,
+} from "./employee.questionnaire";
+
+import { sequentialConfigSchema } from "./employee.sequential-config";
+
+function createEmployeeCaseService(
+  database: Parameters<typeof createService>[0],
+  fixture: Fixture,
+  options: Parameters<typeof createService>[1] = {},
+) {
+  return createService(database, {
+    sequentialConfig: sequentialConfigSchema.parse({
+      catalogVersion: "fictional-issue37-catalog-v1",
+      datasetVersion: "fictional-issue37-data-v1",
+      catalogByCategory: { [fixture.categoryId]: fixture.sequentialDepartmentIds },
+      completeDemoEmployeeIds: [fixture.employeeId, fixture.otherEmployeeId],
+    }),
+    ...options,
+  });
+}
+import type { RequestStatus, VerifiedEmployeeIdentity } from "./employee.types";
+
+type Database = NodePgDatabase<typeof schema>;
+type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+
+interface Fixture {
+  identity: VerifiedEmployeeIdentity;
+  otherIdentity: VerifiedEmployeeIdentity;
+  employeeId: string;
+  otherEmployeeId: string;
+  categoryId: string;
+  templateId: string;
+  departmentIds: [string, string];
+  sequentialDepartmentIds: string[];
+  ruleIds: [string, string];
+  positionIds: [string, string];
+}
+
+const questionnaireAnswers = questionnaireAnswersSchema.parse(
+  Object.fromEntries(
+    questionnaireKeys.map((key) => [key, "NOT_SURE"]),
+  ),
+);
+
+const submission = {
+  lastWorkingDate: "2026-11-05",
+  reasonForLeaving: "Fictional integration reason",
+  employeeRemarks: "Fictional integration remarks",
+};
+
+async function createFixture(tx: Transaction): Promise<Fixture> {
+  const fixture: Fixture = {
+    identity: { userId: randomUUID(), role: "EMPLOYEE" },
+    otherIdentity: { userId: randomUUID(), role: "EMPLOYEE" },
+    employeeId: randomUUID(),
+    otherEmployeeId: randomUUID(),
+    categoryId: randomUUID(),
+    templateId: randomUUID(),
+    departmentIds: [randomUUID(), randomUUID()],
+    sequentialDepartmentIds: [],
+    ruleIds: [randomUUID(), randomUUID()],
+    positionIds: [randomUUID(), randomUUID()],
+  };
+
+  fixture.sequentialDepartmentIds = [...fixture.departmentIds, ...Array.from({ length: 12 }, () => randomUUID())];
+  await tx.insert(schema.users).values([
+    {
+      id: fixture.identity.userId,
+      email: `${randomUUID()}@example.invalid`,
+      passwordHash: "fictional-unusable-integration-hash",
+      fullName: "Fictional Employee One",
+      role: "EMPLOYEE",
+    },
+    {
+      id: fixture.otherIdentity.userId,
+      email: `${randomUUID()}@example.invalid`,
+      passwordHash: "fictional-unusable-integration-hash",
+      fullName: "Fictional Employee Two",
+      role: "EMPLOYEE",
+    },
+  ]);
+  await tx.insert(schema.employeeCategories).values({
+    id: fixture.categoryId,
+    code: `FICTIONAL-${randomUUID()}`,
+    name: "Fictional Integration Category",
+  });
+  await tx.insert(schema.employees).values([
+    {
+      id: fixture.employeeId,
+      userId: fixture.identity.userId,
+      employeeNumber: `FICTIONAL-${randomUUID()}`,
+      categoryId: fixture.categoryId,
+      fullName: "Fictional Employee One",
+      designation: "Fictional Teacher",
+      facultyCode: "FC",
+      departmentName: "Fictional Computing Department",
+      joiningDate: "2020-01-15",
+    },
+    {
+      id: fixture.otherEmployeeId,
+      userId: fixture.otherIdentity.userId,
+      employeeNumber: `FICTIONAL-${randomUUID()}`,
+      categoryId: fixture.categoryId,
+      fullName: "Fictional Employee Two",
+      designation: "Fictional Teacher",
+      facultyCode: "FC",
+      departmentName: "Fictional Computing Department",
+    },
+  ]);
+  await tx.insert(schema.clearanceDepartments).values(fixture.departmentIds.map((id, index) => ({
+    id,
+    code: `FICTIONAL-${randomUUID()}`,
+    name: `Fictional Department ${index + 1}`,
+  })));
+  await tx.insert(schema.clearanceRules).values(fixture.ruleIds.map((id, index) => ({
+    id,
+    code: `FICTIONAL-${randomUUID()}`,
+    metricKey: `fictional_metric_${index + 1}`,
+    operator: "EQ" as const,
+    expectedValue: index,
+    failMessage: `Fictional rule ${index + 1} failed`,
+  })));
+  await tx.insert(schema.authorityPositions).values(fixture.positionIds.map((id, index) => ({
+    id,
+    code: `FICTIONAL-${randomUUID()}`,
+    title: `Fictional Authority ${index + 1}`,
+  })));
+  await tx.insert(schema.workflowTemplates).values({
+    id: fixture.templateId,
+    categoryId: fixture.categoryId,
+    name: "Fictional Integration Workflow",
+    version: 1,
+    isActive: true,
+  });
+  await tx.insert(schema.workflowStageTemplates).values([
+    {
+      templateId: fixture.templateId,
+      departmentId: fixture.departmentIds[0],
+      ruleId: fixture.ruleIds[0],
+      stepOrder: 1,
+      isRequired: true,
+    },
+    {
+      templateId: fixture.templateId,
+      departmentId: fixture.departmentIds[1],
+      ruleId: fixture.ruleIds[1],
+      stepOrder: 2,
+      isRequired: false,
+    },
+  ]);
+  await tx.insert(schema.workflowApprovalTemplates).values([
+    { templateId: fixture.templateId, positionId: fixture.positionIds[0], stepOrder: 1, isRequired: true },
+    { templateId: fixture.templateId, positionId: fixture.positionIds[1], stepOrder: 2, isRequired: false },
+  ]);
+  // Keep the first two legacy stage IDs for historical read tests; add twelve
+  // fictional mappings for new sequential cases. Neither roster changes live data.
+  const extraIds = fixture.sequentialDepartmentIds.slice(2);
+  await tx.insert(schema.clearanceDepartments).values(extraIds.map((id, index) => ({
+    id, code: `FICTIONAL-${randomUUID()}`, name: `Fictional Sequential Department ${index + 3}`,
+  })));
+  await tx.insert(schema.workflowStageTemplates).values(extraIds.map((departmentId, index) => ({
+    templateId: fixture.templateId, departmentId, ruleId: fixture.ruleIds[0], stepOrder: index + 3, isRequired: true,
+  })));
+  // The first rule expects 0; a record of 1 creates a real unresolved issue.
+  await tx.insert(schema.departmentDemoRecords).values([fixture.employeeId, fixture.otherEmployeeId].map(employeeId => ({
+    employeeId, departmentId: fixture.departmentIds[0], values: { fictional_metric_1: 1 },
+  })));
+  return fixture;
+}
+
+async function createLegacyCase(
+  tx: Transaction,
+  fixture: Fixture,
+) {
+  const [item] = await tx.insert(schema.clearanceRequests).values({
+    requestCode: `LEGACY-${randomUUID()}`,
+    employeeId: fixture.employeeId,
+    initiatedById: fixture.identity.userId,
+    templateId: fixture.templateId,
+    status: "IN_PROGRESS",
+    reasonForLeaving: submission.reasonForLeaving,
+    lastWorkingDate: submission.lastWorkingDate,
+    employeeRemarks: submission.employeeRemarks,
+    submittedAt: new Date(),
+  }).returning();
+
+  if (!item) throw new Error("Legacy fixture missing");
+
+  for (const [index, departmentId] of fixture.departmentIds.entries()) {
+    const [rule] = await tx.select()
+      .from(schema.clearanceRules)
+      .where(eq(schema.clearanceRules.id, fixture.ruleIds[index]!));
+
+    if (!rule) throw new Error("Legacy rule missing");
+
+    await tx.insert(schema.requestStages).values({
+      requestId: item.id,
+      departmentId,
+      stepOrder: index + 1,
+      isRequired: index === 0,
+      status: "LOCKED",
+      ruleSnapshot: {
+        id: rule.id,
+        code: rule.code,
+        metricKey: rule.metricKey,
+        operator: rule.operator,
+        expectedValue: rule.expectedValue,
+        failMessage: rule.failMessage,
+      },
+    });
+  }
+
+  await tx.insert(schema.requestApprovals).values(
+    fixture.positionIds.map((positionId, index) => ({
+      requestId: item.id,
+      positionId,
+      stepOrder: index + 1,
+      isRequired: index === 0,
+      status: "WAITING" as const,
+    })),
+  );
+
+  return item;
+}
+
+describe("employee clearance database services", { concurrent: false }, () => {
+  let connection: TestDatabaseConnection | undefined;
+  let database: Database | undefined;
+
+  beforeAll(async () => {
+    connection = await connectTestDatabase();
+    // CI must apply the accepted migrations first. Tests never bootstrap schema.
+    const history = await connection.client.query<{ count: number }>(
+      'SELECT count(*)::integer AS count FROM drizzle."__drizzle_migrations"',
+    );
+    expect(history.rows[0]?.count).toBeGreaterThan(0);
+    database = drizzle({ client: connection.client, schema });
+  });
+
+  afterAll(async () => {
+    await connection?.close();
+  });
+
+  async function withFixture(run: (tx: Transaction, fixture: Fixture) => Promise<void>): Promise<void> {
+    if (!database) throw new Error("Guarded integration database is unavailable");
+    const rollback = new Error("Roll back fictional integration fixture");
+    try {
+      await database.transaction(async (tx) => {
+        const fixture = await createFixture(tx);
+        await run(tx, fixture);
+        throw rollback;
+      });
+    } catch (error) {
+      if (error !== rollback) throw error;
+    }
+  }
+
+  async function employeeRequestCount(tx: Transaction, employeeId: string): Promise<number> {
+    const rows = await tx.select({ count: sql<number>`count(*)::integer` })
+      .from(schema.clearanceRequests)
+      .where(eq(schema.clearanceRequests.employeeId, employeeId));
+    return rows[0]?.count ?? 0;
+  }
+
+  // Issue 37 replaces HR selection/independent retries with sequential verification.
+  // New end-to-end scenarios cover ordered checks, holds, evidence, resume and ownership.
+  it("loads only the linked FC employee profile without authentication fields", async () => {
+    await withFixture(async (tx, fixture) => {
+      const profile = await createEmployeeCaseService(tx, fixture).getProfile(fixture.identity);
+      expect(profile).toMatchObject({
+        id: fixture.employeeId,
+        fullName: "Fictional Employee One",
+        facultyCode: "FC",
+        categoryId: fixture.categoryId,
+        joiningDate: "2020-01-15",
+        category: { id: fixture.categoryId, name: "Fictional Integration Category" },
+      });
+      expect(profile).not.toHaveProperty("passwordHash");
+      expect(profile).not.toHaveProperty("email");
+      expect(profile).not.toHaveProperty("userId");
+    });
+  });
+
+  it("creates fourteen ordered stages without questionnaire or HR metadata", async () => {
+    await withFixture(async (tx, fixture) => {
+      const service = createEmployeeCaseService(tx, fixture);
+      const created = await service.createCase(fixture.identity, submission);
+      expect(created).toMatchObject({ status: "ACTION_REQUIRED", workflow: "EMPLOYEE_SEQUENTIAL_V1",
+        questionnaireAnswers: null, questionnaireVersion: null, departmentRecommendation: null,
+        hrSelection: null, confirmedDepartmentIds: [], certificateEligible: false });
+      expect(created.stages.map(stage => stage.departmentId)).toEqual(fixture.sequentialDepartmentIds);
+      expect(created.stages.map(stage => stage.status)).toEqual(["ACTION_REQUIRED", ...Array(13).fill("WAITING")]);
+      expect(created.approvals).toEqual([]);
+      const [stored] = await tx.select().from(schema.clearanceRequests).where(eq(schema.clearanceRequests.id, created.id));
+      expect(stored).toMatchObject({ templateId: fixture.templateId, questionnaireSnapshot: null,
+        departmentRecommendationSnapshot: null, hrVerifiedById: null, hrVerifiedAt: null, selectionRevision: 0 });
+      const audits = await tx.select().from(schema.auditLogs).where(eq(schema.auditLogs.requestId, created.id));
+      expect(audits.filter(row => row.action === "EMPLOYEE_SEQUENTIAL_DEPARTMENT_EVALUATED")).toHaveLength(1);
+      expect(JSON.stringify(audits)).not.toContain(submission.employeeRemarks);
+      expect(await service.getCase(fixture.identity, created.id)).toEqual(created);
+    });
+  });
+
+  it("fails closed without sequential configuration", async () => {
+    await withFixture(async (tx, fixture) => {
+      await expect(createService(tx).createCase(fixture.identity, submission)).rejects.toMatchObject({ status: 503 });
+      expect(await employeeRequestCount(tx, fixture.employeeId)).toBe(0);
+    });
+  });
+  it("lists and retrieves only the authenticated employee's cases", async () => {
+    await withFixture(async (tx, fixture) => {
+      const service = createEmployeeCaseService(tx, fixture);
+      const owned = await service.createCase(fixture.identity, submission);
+      const foreign = await service.createCase(fixture.otherIdentity, submission);
+      expect((await service.listCases(fixture.identity)).map((item) => item.id)).toEqual([owned.id]);
+      expect(await service.listCases(fixture.identity, { status: "COMPLETED" })).toEqual([]);
+      expect((await service.getCase(fixture.identity, owned.id)).id).toBe(owned.id);
+      await expect(service.getCase(fixture.identity, foreign.id))
+        .rejects.toMatchObject({ status: 404, code: "NOT_FOUND" });
+      await expect(service.getCase(fixture.identity, randomUUID()))
+        .rejects.toMatchObject({ status: 404, code: "NOT_FOUND" });
+    });
+  });
+
+  it("returns stored department progress without running a rule engine", async () => {
+    await withFixture(async (tx, fixture) => {
+      const service = createEmployeeCaseService(tx, fixture);
+      const created = await createLegacyCase(tx, fixture);
+      await tx.update(schema.requestStages).set({ status: "OUTSTANDING", outstandingNote: "Fictional outstanding item" })
+        .where(and(eq(schema.requestStages.requestId, created.id), eq(schema.requestStages.stepOrder, 1)));
+      await tx.update(schema.requestStages).set({ status: "CLEARED", clearedAt: new Date() })
+        .where(and(eq(schema.requestStages.requestId, created.id), eq(schema.requestStages.stepOrder, 2)));
+      const result = await service.getCase(fixture.identity, created.id);
+      expect(result.progress).toEqual({ totalStages: 2, clearedStages: 1, outstandingStages: 1, skippedStages: 0 });
+      expect(result.stages[0]).toMatchObject({
+        departmentId: fixture.departmentIds[0], status: "OUTSTANDING", outstandingNote: "Fictional outstanding item",
+      });
+      expect(result.approvals.every((approval) => approval.status === "WAITING")).toBe(true);
+    });
+  });
+
+  it.each<RequestStatus>([
+    "PENDING_SUBMISSION", "PENDING_HR_VERIFICATION", "IN_PROGRESS", "ACTION_REQUIRED", "AWAITING_APPROVAL", "RETURNED_FOR_CORRECTION",
+  ])("rejects a second case when the existing case is %s", async (status) => {
+    await withFixture(async (tx, fixture) => {
+      const service = createEmployeeCaseService(tx, fixture);
+      if (status === "PENDING_HR_VERIFICATION") {
+        await tx.insert(schema.clearanceRequests).values({ requestCode: `LEGACY-${randomUUID()}`,
+          employeeId: fixture.employeeId, initiatedById: fixture.identity.userId,
+          status, submittedAt: new Date(), ...submission,
+          questionnaireSnapshot: { version: "v1", answers: questionnaireAnswers },
+          departmentRecommendationSnapshot: { status: "UNAVAILABLE", ruleVersion: null, departments: [] } });
+      } else {
+        const created = await createLegacyCase(tx, fixture);
+        await tx.update(schema.clearanceRequests).set({ status }).where(eq(schema.clearanceRequests.id, created.id));
+      }      await expect(service.createCase(fixture.identity, submission))
+        .rejects.toMatchObject({ status: 409, code: "ACTIVE_CASE_EXISTS" });
+      expect(await employeeRequestCount(tx, fixture.employeeId)).toBe(1);
+    });
+  });
+
+  it.each(["COMPLETED", "CANCELLED"] as const)("allows a new case after a %s case", async (status) => {
+    await withFixture(async (tx, fixture) => {
+      const service = createEmployeeCaseService(tx, fixture);
+      const first = await createLegacyCase(tx, fixture);
+      await tx.update(schema.clearanceRequests).set(status === "COMPLETED"
+        ? { status, completedAt: new Date() }
+        : { status, cancelledAt: new Date(), cancelledById: fixture.identity.userId, cancellationReason: "Fictional cancellation" })
+        .where(eq(schema.clearanceRequests.id, first.id));
+      const second = await service.createCase(fixture.identity, submission);
+      expect(second.id).not.toBe(first.id);
+      expect(second.requestCode).not.toBe(first.requestCode);
+      expect(await employeeRequestCount(tx, fixture.employeeId)).toBe(2);
+    });
+  });
+
+  it("rejects submission without an active template", async () => {
+    await withFixture(async (tx, fixture) => {
+      await tx.update(schema.workflowTemplates).set({ isActive: false }).where(eq(schema.workflowTemplates.id, fixture.templateId));
+      await expect(createEmployeeCaseService(tx, fixture).createCase(fixture.identity, submission)).rejects.toMatchObject({ status: 503 });
+      expect(await employeeRequestCount(tx, fixture.employeeId)).toBe(0);
+    });
+  });
+  it("rejects an inactive employee category", async () => {
+    await withFixture(async (tx, fixture) => {
+      await tx.update(schema.employeeCategories).set({ isActive: false })
+        .where(eq(schema.employeeCategories.id, fixture.categoryId));
+
+      await expect(createEmployeeCaseService(tx, fixture).createCase(
+        fixture.identity,
+        submission,
+      )).rejects.toMatchObject({
+        status: 503,
+        code: "WORKFLOW_CONFIGURATION_INVALID",
+      });
+
+      expect(await employeeRequestCount(tx, fixture.employeeId)).toBe(0);
+    });
+  });
+
+  it.each(["department", "rule"])("rejects inactive %s mappings before any request is persisted", async (kind) => {
+    await withFixture(async (tx, fixture) => {
+      if (kind === "department") {
+        await tx.update(schema.clearanceDepartments).set({ isActive: false }).where(eq(schema.clearanceDepartments.id, fixture.departmentIds[0]));
+      } else {
+        await tx.update(schema.clearanceRules).set({ isActive: false }).where(eq(schema.clearanceRules.id, fixture.ruleIds[0]));
+      }
+      await expect(createEmployeeCaseService(tx, fixture).createCase(fixture.identity, submission)).rejects.toMatchObject({ status: 503 });
+      expect(await employeeRequestCount(tx, fixture.employeeId)).toBe(0);
+    });
+  });
+
+  it("does not depend on obsolete approval authorities", async () => {
+    await withFixture(async (tx, fixture) => {
+      await tx.update(schema.authorityPositions).set({ isActive: false }).where(eq(schema.authorityPositions.id, fixture.positionIds[0]));
+      const created = await createEmployeeCaseService(tx, fixture).createCase(fixture.identity, submission);
+      expect(created.status).toBe("ACTION_REQUIRED");
+      expect(created.approvals).toEqual([]);
+    });
+  });
+  it.each(["inactive-account", "database-role", "principal-role", "faculty"])("rejects ineligible %s access", async (kind) => {
+    await withFixture(async (tx, fixture) => {
+      let identity = fixture.identity;
+      if (kind === "inactive-account") {
+        await tx.update(schema.users).set({ isActive: false }).where(eq(schema.users.id, identity.userId));
+      } else if (kind === "database-role") {
+        await tx.update(schema.users).set({ role: "APPROVER" }).where(eq(schema.users.id, identity.userId));
+      } else if (kind === "principal-role") {
+        identity = { ...identity, role: "HR_OFFICER" };
+      } else {
+        await tx.update(schema.employees).set({ facultyCode: "OTHER" }).where(eq(schema.employees.id, fixture.employeeId));
+      }
+      const service = createEmployeeCaseService(tx, fixture);
+      await expect(service.getProfile(identity)).rejects.toMatchObject({ status: 403, code: "FORBIDDEN" });
+      await expect(service.createCase(identity, submission)).rejects.toMatchObject({ status: 403, code: "FORBIDDEN" });
+      expect(await employeeRequestCount(tx, fixture.employeeId)).toBe(0);
+    });
+  });
+
+  it("returns a controlled error when an authenticated user has no employee profile", async () => {
+    await withFixture(async (tx) => {
+      const userId = randomUUID();
+      await tx.insert(schema.users).values({
+        id: userId, email: `${randomUUID()}@example.invalid`, passwordHash: "fictional-unusable-integration-hash",
+        fullName: "Fictional Unlinked Employee", role: "EMPLOYEE",
+      });
+      await expect(createService(tx).getProfile({ userId, role: "EMPLOYEE" }))
+        .rejects.toMatchObject({ status: 404, code: "NOT_FOUND" });
+    });
+  });
+
+  it("preserves rule and required-step snapshots after live configuration changes", async () => {
+    await withFixture(async (tx, fixture) => {
+      const service = createEmployeeCaseService(tx, fixture);
+      const created = await createLegacyCase(tx, fixture);
+      const before = await tx.select().from(schema.requestStages)
+        .where(eq(schema.requestStages.requestId, created.id)).orderBy(asc(schema.requestStages.stepOrder));
+      await tx.update(schema.clearanceRules).set({ expectedValue: 999, failMessage: "Changed fictional rule" })
+        .where(eq(schema.clearanceRules.id, fixture.ruleIds[0]));
+      await tx.update(schema.workflowStageTemplates).set({ isRequired: false })
+        .where(and(eq(schema.workflowStageTemplates.templateId, fixture.templateId), eq(schema.workflowStageTemplates.stepOrder, 1)));
+      await tx.update(schema.workflowApprovalTemplates).set({ isRequired: false })
+        .where(and(eq(schema.workflowApprovalTemplates.templateId, fixture.templateId), eq(schema.workflowApprovalTemplates.stepOrder, 1)));
+      const after = await tx.select().from(schema.requestStages)
+        .where(eq(schema.requestStages.requestId, created.id)).orderBy(asc(schema.requestStages.stepOrder));
+      expect(after.map((stage) => [stage.ruleSnapshot, stage.isRequired])).toEqual(before.map((stage) => [stage.ruleSnapshot, stage.isRequired]));
+      const read = await service.getCase(fixture.identity, created.id);
+      expect(read.questionnaireVersion).toBeNull();
+      expect(read.questionnaireAnswers).toBeNull();
+      expect(read.departmentRecommendation).toBeNull();
+      expect(read.hrSelection).toBeNull();
+      expect(read.confirmedDepartmentIds).toEqual([]);
+      expect(read.stages.map((stage) => stage.isRequired)).toEqual([true, false]);
+      expect(read.approvals.map((approval) => approval.isRequired)).toEqual([true, false]);
+    });
+  });
+
+  it("rolls back exhausted request-code collisions without another employee's partial case", async () => {
+    await withFixture(async (tx, fixture) => {
+      const requestCode = `FICTIONAL-${randomUUID()}`;
+      const service = createEmployeeCaseService(tx, fixture, { generateRequestCode: () => requestCode });
+      const first = await service.createCase(fixture.identity, submission);
+      await expect(service.createCase(fixture.otherIdentity, submission))
+        .rejects.toMatchObject({ status: 409, code: "REQUEST_CODE_CONFLICT" });
+      expect(await employeeRequestCount(tx, fixture.employeeId)).toBe(1);
+      expect(await employeeRequestCount(tx, fixture.otherEmployeeId)).toBe(0);
+      const audits = await tx.select().from(schema.auditLogs).where(eq(schema.auditLogs.actorUserId, fixture.otherIdentity.userId));
+      expect(audits).toEqual([]);
+      const storedFirst = await service.getCase(fixture.identity, first.id);
+      expect(storedFirst.stages).toHaveLength(14);
+      expect(storedFirst.approvals).toHaveLength(0);
+    });
+  });
+
+  it("rolls back request and workflow writes if the final audit write fails", async () => {
+    await withFixture(async (tx, fixture) => {
+      const failure = new Error("Fictional audit storage failure");
+      // Fault injection stays inside this test; all preceding inserts use PostgreSQL.
+      // Wrap nested callbacks too, so the service still uses a real Drizzle savepoint.
+      function failAuditWrite(transaction: Transaction): Transaction {
+        return new Proxy(transaction, {
+          get(target, property, receiver) {
+            if (property === "transaction") {
+              return (callback: (nested: Transaction) => Promise<unknown>) =>
+                target.transaction((nested) => callback(failAuditWrite(nested)));
+            }
+            if (property === "insert") {
+              return (table: unknown) => {
+                const builder = Reflect.apply(target.insert, target, [table]);
+                if (table !== schema.auditLogs) return builder;
+                return new Proxy(builder, {
+                  get(insertTarget, key, insertReceiver) {
+                    if (key === "values") return (values: { action?: string }) => {
+                      if (values.action === "EMPLOYEE_SEQUENTIAL_DEPARTMENT_EVALUATED") throw failure;
+                      return Reflect.apply(insertTarget.values, insertTarget, [values]);
+                    };
+                    const member: unknown = Reflect.get(insertTarget, key, insertReceiver);
+                    return typeof member === "function" ? member.bind(insertTarget) : member;
+                  },
+                });
+                return Reflect.apply(target.insert, target, [table]);
+              };
+            }
+            const value: unknown = Reflect.get(target, property, receiver);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      }
+
+      const countStages = async () => (await tx.select({ count: sql<number>`count(*)::integer` })
+        .from(schema.requestStages).where(inArray(schema.requestStages.departmentId, fixture.sequentialDepartmentIds)))[0]?.count;
+      const countApprovals = async () => (await tx.select({ count: sql<number>`count(*)::integer` })
+        .from(schema.requestApprovals).where(inArray(schema.requestApprovals.positionId, fixture.positionIds)))[0]?.count;
+      const stagesBefore = await countStages();
+      const approvalsBefore = await countApprovals();
+      await expect(createEmployeeCaseService(failAuditWrite(tx), fixture).createCase(fixture.identity, submission))
+        .rejects.toBe(failure);
+      expect(await employeeRequestCount(tx, fixture.employeeId)).toBe(0);
+      expect(await countStages()).toBe(stagesBefore);
+      expect(await countApprovals()).toBe(approvalsBefore);
+      expect(await tx.select().from(schema.auditLogs).where(eq(schema.auditLogs.actorUserId, fixture.identity.userId)))
+        .toEqual([]);
+    });
+  });
+
+  it("revalidates direct service submissions before writing anything", async () => {
+    await withFixture(async (tx, fixture) => {
+      const service = createEmployeeCaseService(tx, fixture);
+      await expect(service.createCase(fixture.identity, { ...submission, lastWorkingDate: "2026-02-30" }))
+        .rejects.toBeDefined();
+      await expect(service.createCase(fixture.identity, { ...submission, employeeId: fixture.otherEmployeeId } as typeof submission))
+        .rejects.toBeDefined();
+      expect(await employeeRequestCount(tx, fixture.employeeId)).toBe(0);
+      expect(await employeeRequestCount(tx, fixture.otherEmployeeId)).toBe(0);
+    });
+  });
+});
