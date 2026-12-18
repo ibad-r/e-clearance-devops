@@ -136,7 +136,7 @@ jobs:
             ${{ env.FRONTEND_IMAGE }}:latest
 
       - name: Trivy vulnerability scan — Backend image
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: "${{ env.BACKEND_IMAGE }}:${{ steps.meta.outputs.short_sha }}"
           format: "table"
@@ -145,7 +145,7 @@ jobs:
           ignore-unfixed: true
 
       - name: Trivy vulnerability scan — Frontend image
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: "${{ env.FRONTEND_IMAGE }}:${{ steps.meta.outputs.short_sha }}"
           format: "table"
