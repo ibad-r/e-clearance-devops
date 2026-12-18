@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/config/app_version.dart';
 import '../../core/routes.dart';
 import '../../core/theme/app_theme.dart';
 
@@ -25,8 +26,7 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen> {
       icon: Icons.verified_user_rounded,
       color: Color(0xFF2563EB),
       title: 'Welcome to E-Clearance',
-      subtitle:
-          'Complete your university clearance digitally from your phone.',
+      subtitle: 'Complete your university clearance digitally from your phone.',
     ),
     (
       icon: Icons.track_changes_rounded,
@@ -361,6 +361,15 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen> {
                               const Icon(Icons.arrow_forward_rounded, size: 19),
                             ],
                           ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        kAppVersionLabel,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: cs.onSurfaceVariant,
                         ),
                       ),
                     ],

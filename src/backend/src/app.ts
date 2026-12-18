@@ -12,7 +12,9 @@ import helmet from "helmet";
 import { db } from "./db";
 import { readStudentMockData, type StudentMockTransaction } from "./db/student-mock";
 import { errorHandler } from "./middleware/errorHandler";
+import { metricsHandler, metricsMiddleware } from "./middleware/metrics";
 import { requireAuth } from "./middleware/requireAuth";
+import { getAppVersion, getAppVersionLabel } from "./version";
 import { requireRole } from "./middleware/requireRole";
 import { authRouter } from "./modules/auth/auth.routes";
 import { createEmployeeCaseService } from "./modules/employee/employee.service";
@@ -35,12 +37,19 @@ export const app = express();
 app.use(helmet());
 app.use(cors());
 app.use(express.json());
+app.use(metricsMiddleware);
 
 app.get("/health", (_req, res) => {
   res.status(200).json({
     status: "ok",
     service: "e-clearance-backend",
+    version: getAppVersion(),
+    appVersionLabel: getAppVersionLabel(),
   });
+});
+
+app.get("/metrics", (req, res, next) => {
+  void metricsHandler(req, res).catch(next);
 });
 
 app.use("/api/v1/auth", authRouter);
