@@ -7,7 +7,7 @@ import { signupCompleteSchema } from "../auth/student-signup.schemas";
 import { clearanceRequestStatusEnum } from "../../db/schema";
 import { createCaseSchema, recheckClearanceSchema } from "../employee/employee.schemas";
 
-const path = resolve(__dirname, "../../../../docs/references/openapi_employee_v1.yaml");
+const path = resolve(__dirname, "../../../../../docs/references/openapi_employee_v1.yaml");
 const contract = parse(readFileSync(path, "utf8"));
 const retired = ["GET /hr/cases", "GET /hr/cases/{caseId}", "POST /hr/cases/{caseId}/confirm-departments"];
 describe("Canonical OpenAPI delivered clearance contract", () => {
