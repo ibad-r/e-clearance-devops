@@ -4,6 +4,15 @@ import request from "supertest";
 import { app } from "./app";
 
 describe("Backend API smoke tests", () => {
+  it("GET / renders the live status homepage with app version", async () => {
+    const response = await request(app).get("/");
+
+    expect(response.status).toBe(200);
+    expect(response.headers["content-type"]).toContain("text/html");
+    expect(response.text).toContain("E-Clearance Management System");
+    expect(response.text).toContain("App Version:");
+  });
+
   it("GET /health returns a healthy response with app version", async () => {
     const response = await request(app).get("/health");
 
