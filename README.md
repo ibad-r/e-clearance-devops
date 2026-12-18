@@ -150,10 +150,8 @@ kubectl -n eclearance get pods,svc,ingress
 
 ## 7. Team Contributions
 
-| Member | SAP ID | Primary Contributions |
-|---|---|---|
-| **Ibad Ur Rehman** | `56468` | Flutter Frontend, DevOps Pipeline Architecture, Dockerization, K8s & CI/CD Integration |
-| **Abdul Ahad** | `53936` | Backend API Architecture, Sequential Clearance Engine, PR Reviews & Testing |
-| **Mustafa Tahir** | `56462` | Observability Stack Verification (Prometheus, Grafana, Loki) & QA |
-| **Afaq Ahmed** | `53749` | Architecture Documentation, API Testing & Demo Verification |
-| **Sudais Malik** | `53006` | End-to-End Testing, PR Reviews & Live Demo Recording |
+| Member | GitHub | SAP ID | Primary Contributions |
+|---|---|---|---|
+| **Ibad Ur Rehman** | `@ibad-r` | `56468` | Flutter Frontend, DevOps Pipeline Architecture, Dockerization, Kubernetes & CI/CD Integration |
+| **Abdul Ahad** | `@AbdulAhad176` | `53936` | Backend API Architecture, Sequential Clearance Engine, PR Reviews & Testing |
+| **Afaq Ahmed** | `@Afaqahmed138` | `53749` | Observability Stack (Prometheus, Grafana, Loki), Architecture Documentation & Verification |
