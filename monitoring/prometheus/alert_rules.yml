@@ -1,0 +1,27 @@
+groups:
+  - name: eclearance_alerts
+    rules:
+      - alert: HighHttp5xxErrorRate
+        expr: |
+          (
+            sum(rate(http_requests_total{status_code=~"5.."}[2m]))
+            /
+            clamp_min(sum(rate(http_requests_total[2m])), 1)
+          ) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+          service: eclearance-backend
+        annotations:
+          summary: "High HTTP 5xx error rate (> 5% for 2m)"
+          description: "E-Clearance backend 5xx error rate exceeded 5% over the last 2 minutes."
+
+      - alert: BackendServiceDown
+        expr: up{job="eclearance-backend"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: eclearance-backend
+        annotations:
+          summary: "E-Clearance backend is unreachable"
+          description: "Prometheus cannot scrape backend:4000/metrics for more than 1 minute."
