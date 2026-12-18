@@ -1,0 +1,66 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: eclearance-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-eclearance}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-eclearance_local_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-e_clearance}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-eclearance} -d ${POSTGRES_DB:-e_clearance}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: eclearance-mailpit
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+  backend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.backend
+      args:
+        APP_VERSION: ${APP_VERSION:-v1.0.0}
+    image: eclearance-backend:${APP_VERSION:-v1.0.0}
+    container_name: eclearance-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      APP_VERSION: ${APP_VERSION:-v1.0.0}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-eclearance}:${POSTGRES_PASSWORD:-eclearance_local_dev}@postgres:5432/${POSTGRES_DB:-e_clearance}
+      JWT_SECRET: ${JWT_SECRET:-change-me-local-compose-jwt-secret-32chars}
+    ports:
+      - "4000:4000"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.frontend
+      args:
+        API_BASE_URL: /api/v1
+        APP_VERSION: ${APP_VERSION:-v1.0.0}
+    image: eclearance-frontend:${APP_VERSION:-v1.0.0}
+    container_name: eclearance-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+
+volumes:
+  postgres_data:
