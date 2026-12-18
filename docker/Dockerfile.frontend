@@ -1,7 +1,7 @@
 # ==============================================================================
 # Stage 1: Build Flutter Web Application
 # ==============================================================================
-FROM ghcr.io/cirruslabs/flutter:stable AS builder
+FROM ghcr.io/cirruslabs/flutter:3.41.6 AS builder
 
 ARG API_BASE_URL=/api/v1
 ARG APP_VERSION=v1.0.0
