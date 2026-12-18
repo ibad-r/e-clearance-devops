@@ -1,0 +1,29 @@
+# Render.com Free-Tier Blueprint for E-Clearance DevOps Phase-2
+# Connect ibad-r/e-clearance-devops in Render Dashboard -> Blueprints -> New Blueprint Instance
+databases:
+  - name: eclearance-db
+    plan: free
+    databaseName: e_clearance
+    user: eclearance
+
+services:
+  - type: web
+    name: eclearance-backend
+    runtime: docker
+    plan: free
+    dockerfilePath: ./docker/Dockerfile.backend
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "4000"
+      - key: APP_VERSION
+        value: v1.0.0
+      - key: DATABASE_URL
+        fromDatabase:
+          name: eclearance-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true

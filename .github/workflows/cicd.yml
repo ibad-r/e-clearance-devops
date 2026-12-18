@@ -170,11 +170,14 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Deploy to Kubernetes cluster (when KUBE_CONFIG_B64 is configured)
-        if: ${{ secrets.KUBE_CONFIG_B64 != '' }}
         env:
           KUBE_CONFIG_B64: ${{ secrets.KUBE_CONFIG_B64 }}
           SHORT_SHA: ${{ needs.build-scan-push.outputs.short_sha }}
         run: |
+          if [ -z "$KUBE_CONFIG_B64" ]; then
+            echo "KUBE_CONFIG_B64 secret not configured — skipping Kubernetes CD step."
+            exit 0
+          fi
           mkdir -p "$HOME/.kube"
           echo "$KUBE_CONFIG_B64" | base64 -d > "$HOME/.kube/config"
           kubectl apply -f k8s/00-namespace.yaml
@@ -188,18 +191,24 @@ jobs:
           kubectl -n eclearance rollout status deployment/frontend --timeout=180s
 
       - name: Trigger Cloud Deploy Hook (Render / Koyeb)
-        if: ${{ secrets.DEPLOY_HOOK_URL != '' }}
         env:
           DEPLOY_HOOK_URL: ${{ secrets.DEPLOY_HOOK_URL }}
         run: |
+          if [ -z "$DEPLOY_HOOK_URL" ]; then
+            echo "DEPLOY_HOOK_URL secret not configured — skipping cloud deploy hook."
+            exit 0
+          fi
           curl -fsSL -X POST "$DEPLOY_HOOK_URL"
           echo "Triggered cloud redeployment successfully."
 
       - name: Verify Live Health Endpoint (when LIVE_APP_URL is configured)
-        if: ${{ secrets.LIVE_APP_URL != '' }}
         env:
           LIVE_APP_URL: ${{ secrets.LIVE_APP_URL }}
         run: |
+          if [ -z "$LIVE_APP_URL" ]; then
+            echo "LIVE_APP_URL secret not configured — skipping live /health probe."
+            exit 0
+          fi
           sleep 15
           curl -fsSL "${LIVE_APP_URL%/}/health"
 
