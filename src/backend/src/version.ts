@@ -2,7 +2,7 @@
  * Single source of truth for the live application version displayed on
  * GET /health and the UI footer for the DevOps CI/CD live verification test.
  */
-export const DEFAULT_APP_VERSION = "v1.0.0";
+export const DEFAULT_APP_VERSION = "v1.0.1";
 
 export function getAppVersion(): string {
   const fromEnv = process.env.APP_VERSION?.trim();
