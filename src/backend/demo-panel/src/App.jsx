@@ -23,6 +23,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState(null);
   const [toast, setToast] = useState(null);
+  const [versionLabel, setVersionLabel] = useState("App Version: v1.0.0");
 
   const showToast = useCallback((text, tone = "ok") => {
     setToast({ text, tone });
@@ -62,6 +63,12 @@ export default function App() {
 
   useEffect(() => {
     void loadAll();
+    fetch("/health")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.appVersionLabel) setVersionLabel(d.appVersionLabel);
+      })
+      .catch(() => {});
   }, [loadAll]);
 
   const filteredEmployees = useMemo(() => {
@@ -146,7 +153,7 @@ export default function App() {
           LOCAL DEMO SIMULATOR · External University Department Records (Dev/Demo Only) · Connected
           to PostgreSQL
         </span>
-        <span>http://localhost:4000/demo-panel</span>
+        <span>{versionLabel}</span>
       </div>
 
       <header className="header">

@@ -4,14 +4,26 @@ import request from "supertest";
 import { app } from "./app";
 
 describe("Backend API smoke tests", () => {
-  it("GET /health returns a healthy response", async () => {
+  it("GET /health returns a healthy response with app version", async () => {
     const response = await request(app).get("/health");
 
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({
+    expect(response.body).toMatchObject({
       status: "ok",
       service: "e-clearance-backend",
+      version: expect.any(String),
+      appVersionLabel: expect.stringContaining("App Version:"),
     });
+  });
+
+  it("GET /metrics exposes Prometheus metrics", async () => {
+    await request(app).get("/health");
+    const response = await request(app).get("/metrics");
+
+    expect(response.status).toBe(200);
+    expect(response.headers["content-type"]).toContain("text/plain");
+    expect(response.text).toContain("http_requests_total");
+    expect(response.text).toContain("http_request_duration_seconds");
   });
 
   it("unknown endpoints return a 404 error", async () => {

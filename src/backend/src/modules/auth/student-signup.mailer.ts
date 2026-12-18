@@ -83,7 +83,7 @@ export function createSignupMailer(config: MailConfig, injectedDeliver?: Deliver
         if (process.env.NODE_ENV === "development") {
           console.error(`[student-signup-mail] FAILED via ${via} to ${email}:`, err instanceof Error ? err.message : String(err));
         }
-        throw new Error("Student signup mail delivery failed");
+        throw new Error("Student signup mail delivery failed", { cause: err });
       }
     },
   };

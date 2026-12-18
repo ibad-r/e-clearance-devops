@@ -10,7 +10,12 @@ class ApiConfig {
       return customBaseUrl!;
     }
     const fromEnv = String.fromEnvironment('API_BASE_URL');
-    if (fromEnv.isNotEmpty) return fromEnv;
+    if (fromEnv.isNotEmpty) {
+      if (kIsWeb && fromEnv.startsWith('/')) {
+        return '${Uri.base.origin}$fromEnv';
+      }
+      return fromEnv;
+    }
     if (!kIsWeb && Platform.isAndroid) {
       return 'http://10.0.2.2:4000/api/v1';
     }
