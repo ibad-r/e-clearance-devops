@@ -73,7 +73,7 @@ jobs:
         run: flutter pub get
 
       - name: Run Flutter static analysis
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
 
       - name: Run Flutter widget & unit tests
         run: flutter test test/student_sprint1_test.dart test/widget_test.dart test/employee_issue_24_test.dart

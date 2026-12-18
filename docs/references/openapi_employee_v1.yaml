@@ -1,0 +1,5119 @@
+openapi: 3.0.3
+info:
+  title: E-Clearance API - Student automation and Employee sequential clearance
+  version: 1.7.0
+  description: "Shared authentication, roster-based Student OTP signup, six Student clearance operations and Employee sequential clearance. Student mock verification and signup delivery are explicitly configured. Historical designs remain marked unimplemented or retired. No Student department PATCH exists."
+  x-student-contract-status: implemented
+  x-student-decision-register: ../implementation/student-api-contract.md
+  x-student-flutter-handoff: ../implementation/student-flutter-handoff.md
+  x-student-implementation: ../implementation/issue-18-implementation.md
+  x-issue-26-implementation: ../implementation/issue-26-acceptance.md
+  x-employee-flutter-handoff: ../implementation/employee-flutter-handoff.md
+servers:
+  - url: http://localhost:4000/api/v1
+    description: Local development; use HTTPS for deployed environment
+tags:
+  - name: Auth
+  - name: Employee
+  - name: Student
+    description: Implemented own-profile/request APIs; see the Issue 18 implementation handoff.
+  - name: Notifications
+  - name: HR
+  - name: Approver
+  - name: System Admin
+  - name: Certificates
+  - name: Student signup
+    description: Roster-based OTP signup; server-controlled test delivery.
+security:
+  - bearerAuth: []
+paths:
+  /auth/login:
+    post:
+      tags:
+        - Auth
+      summary: Sign in with an existing account
+      description: Supply password and exactly one of identifier, email or sapId. A single UI field labeled Email or SAP ID sends identifier; existing email/password clients remain supported. Explicit sapId is Student-only. Identifier and sapId input are trimmed at the edges; SAP matching is otherwise exact and case-sensitive, preserving leading zeros. Email lookup retains lowercase normalization; explicit email input is not trimmed. Password is never trimmed. The combined identifier checks both email and linked Student SAP namespaces; different matching accounts are rejected without precedence, even when one is inactive. All Student login forms require an existing linked profile. Active accounts use the same users.password_hash Argon2 verification and shared JWT/public-user response. HR uses this same authentication flow. Eligible Students may create an account through the separate three-step signup flow.
+      operationId: post_auth_login
+      x-required-roles:
+        - PUBLIC
+      x-implementation-priority: P0
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Shared login response at the top level; no data envelope
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResult"
+        "400":
+          description: VALIDATION_ERROR for invalid strict body or malformed JSON
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: UNAUTHORIZED with generic Invalid credentials for unknown, inactive, ambiguous, unlinked Student or incorrect-password accounts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: INTERNAL_SERVER_ERROR for unexpected service or token-configuration failure
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: implemented
+      x-production-mounted: true
+  /auth/me:
+    get:
+      tags:
+        - Auth
+      summary: Read signed-in user and role
+      description: Verifies the Bearer JWT, reloads the active user and requires signed/database role agreement. Returns shared account id, email, fullName and role; this is not a Student academic profile. Never trust a role supplied by the client.
+      operationId: get_auth_me
+      x-required-roles:
+        - AUTHENTICATED
+      x-implementation-priority: P0
+      responses:
+        "200":
+          description: Shared account in the user field; no data envelope
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: "#/components/schemas/CurrentUser"
+                required:
+                  - user
+                additionalProperties: false
+        "401":
+          description: UNAUTHORIZED for missing/invalid/expired token, inactive/absent user or role mismatch
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: INTERNAL_SERVER_ERROR for unexpected active-user lookup failure
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: implemented
+      x-production-mounted: true
+  /student/profile:
+    get:
+      tags:
+        - Student
+      operationId: get_student_profile
+      summary: Read own Student academic profile
+      security:
+        - bearerAuth: []
+      x-required-roles:
+        - STUDENT
+      x-implementation-status: implemented
+      x-production-mounted: true
+      description: Resolve student_profiles.user_id from verified req.auth.userId. Missing links return 404 without fabricated values. Query parameters are not accepted.
+      responses:
+        "200":
+          description: Persisted Student data
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: "#/components/schemas/StudentProfile"
+        "401":
+          $ref: "#/components/responses/StudentUnauthorized"
+        "403":
+          $ref: "#/components/responses/StudentForbidden"
+        "404":
+          $ref: "#/components/responses/StudentNotFound"
+        "422":
+          $ref: "#/components/responses/StudentValidationError"
+        "500":
+          $ref: "#/components/responses/StudentInternalError"
+  /student/dashboard:
+    get:
+      tags:
+        - Student
+      operationId: get_student_dashboard
+      summary: Read own active request, independent progress and closed history
+      security:
+        - bearerAuth: []
+      x-required-roles:
+        - STUDENT
+      x-implementation-status: implemented
+      x-production-mounted: true
+      description: Reads saved own results, safe configured remarks and progress; never evaluates or retries. Private historical remarks and evidence remain hidden. Immediate completion removes activeRequest; use the POST UUID or history.latestClosedRequest for detail.
+      responses:
+        "200":
+          description: Persisted Student data
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: "#/components/schemas/StudentDashboard"
+        "401":
+          $ref: "#/components/responses/StudentUnauthorized"
+        "403":
+          $ref: "#/components/responses/StudentForbidden"
+        "404":
+          $ref: "#/components/responses/StudentNotFound"
+        "422":
+          $ref: "#/components/responses/StudentValidationError"
+        "500":
+          $ref: "#/components/responses/StudentInternalError"
+        "503":
+          $ref: "#/components/responses/StudentUnavailable"
+  /student/requests:
+    post:
+      tags:
+        - Student
+      operationId: post_student_requests
+      summary: Submit own Student clearance request
+      security:
+        - bearerAuth: []
+      x-required-roles:
+        - STUDENT
+      x-implementation-status: implemented
+      x-production-mounted: true
+      description: Submit the strict five-field form using the authenticated Student profile. With STUDENT_MOCK_CLEARANCE_ENABLED=true in development/test, read ready PostgreSQL department coverage in the active transaction, evaluate Library, Fee Dues, Student Service, Laboratory and Coordination Office in order, stop at the first ACTION_REQUIRED and mark later required steps WAITING. A missing dataset returns 503 STUDENT_DATA_UNAVAILABLE without creating a partial request. Known zero activity is valid; program policy determines Lab applicability. All required steps cleared completes the request. With mock mode disabled, retain the existing legacy workflow and saved history.
+      responses:
+        "201":
+          description: Persisted Student data
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: "#/components/schemas/StudentRequest"
+        "400":
+          description: "Malformed JSON: VALIDATION_ERROR."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/StudentUnauthorized"
+        "403":
+          $ref: "#/components/responses/StudentForbidden"
+        "404":
+          $ref: "#/components/responses/StudentNotFound"
+        "409":
+          description: "ACTIVE_REQUEST_EXISTS: an IN_PROGRESS request already exists."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/StudentValidationError"
+        "500":
+          $ref: "#/components/responses/StudentInternalError"
+        "503":
+          description: STUDENT_DATA_UNAVAILABLE, STUDENT_CONFIGURATION_INVALID, REQUEST_REFERENCE_UNAVAILABLE or REQUEST_CREATION_UNAVAILABLE. No partial request is committed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateStudentRequest"
+            example:
+              registrationNumber: "000045"
+              fatherName: Fictional Parent
+              program: Fictional Program
+              semester: "08"
+              reason: degree completed
+    get:
+      tags:
+        - Student
+      operationId: get_student_requests
+      summary: List own current and historical requests
+      security:
+        - bearerAuth: []
+      x-required-roles:
+        - STUDENT
+      x-implementation-status: implemented
+      x-production-mounted: true
+      description: Unpaginated list, newest submittedAt first with descending UUID as a deterministic tie-breaker. Empty list returns data []. Query parameters are not accepted.
+      responses:
+        "200":
+          description: Persisted Student data
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/StudentRequestSummary"
+        "401":
+          $ref: "#/components/responses/StudentUnauthorized"
+        "403":
+          $ref: "#/components/responses/StudentForbidden"
+        "404":
+          $ref: "#/components/responses/StudentNotFound"
+        "422":
+          $ref: "#/components/responses/StudentValidationError"
+        "500":
+          $ref: "#/components/responses/StudentInternalError"
+  /student/requests/{requestId}:
+    get:
+      tags:
+        - Student
+      operationId: get_student_requests__requestId_
+      summary: Read own request and persisted department states
+      security:
+        - bearerAuth: []
+      x-required-roles:
+        - STUDENT
+      x-implementation-status: implemented
+      x-production-mounted: true
+      description: Reads the saved owned current or historical snapshot and five independently projected rows. Foreign and missing IDs return identical 404. Safe remarks match dashboard; GET never verifies.
+      responses:
+        "200":
+          description: Persisted Student data
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: "#/components/schemas/StudentRequest"
+        "401":
+          $ref: "#/components/responses/StudentUnauthorized"
+        "403":
+          $ref: "#/components/responses/StudentForbidden"
+        "404":
+          $ref: "#/components/responses/StudentNotFound"
+        "422":
+          $ref: "#/components/responses/StudentValidationError"
+        "500":
+          $ref: "#/components/responses/StudentInternalError"
+        "503":
+          $ref: "#/components/responses/StudentUnavailable"
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+  /student/requests/{requestId}/recheck:
+    post:
+      tags:
+        - Student
+      operationId: post_student_requests__requestId__recheck
+      summary: Recheck own sequential request after department data changed
+      security:
+        - bearerAuth: []
+      x-required-roles:
+        - STUDENT
+      x-implementation-status: implemented
+      x-production-mounted: true
+      description: >-
+        Owner-only, no request body. Applies to requests created by the SEQUENTIAL_MOCK_V1 workflow, which checks Library, Fee Dues, Student Service, Laboratory and Coordination Office in that order and stops at the first ACTION_REQUIRED department. Later required departments are WAITING (not checked yet because an earlier department is blocking). A recheck reads fresh department data and re-evaluates every department in order, so a newly appearing issue in an earlier department pauses the request there. The request becomes COMPLETED only when all required departments pass in the same recheck. Repeated or concurrent calls do not duplicate progress; a request that is already closed is returned unchanged with 200. Recheck only reads department data; payments and returns are changed elsewhere. Remarks are Student-safe text only, for example a pending fee amount. A request that was not created by the sequential workflow returns 409 RECHECK_NOT_SUPPORTED. The sequential workflow is active only where a sequential data provider is configured. PostgreSQL evidence is read in the active transaction when STUDENT_MOCK_CLEARANCE_ENABLED=true; missing coverage returns STUDENT_DATA_UNAVAILABLE without partial writes.
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Persisted Student data after the recheck
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                additionalProperties: false
+                properties:
+                  data:
+                    $ref: '#/components/schemas/StudentRequest'
+        '401':
+          $ref: '#/components/responses/StudentUnauthorized'
+        '403':
+          $ref: '#/components/responses/StudentForbidden'
+        '404':
+          $ref: '#/components/responses/StudentNotFound'
+        '409':
+          description: 'RECHECK_NOT_SUPPORTED: the request was not created by the sequential workflow.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/StudentValidationError'
+        '500':
+          $ref: '#/components/responses/StudentInternalError'
+        '503':
+          description: >-
+            STUDENT_DATA_UNAVAILABLE (department data missing or unreadable), RECHECK_UNAVAILABLE (retry later) or STUDENT_CONFIGURATION_INVALID. The previously saved state is unchanged.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /employee/profile:
+    get:
+      tags:
+        - Employee
+      summary: Read the authenticated FC employee profile
+      description: Uses the verified users.id to find the linked employee. Only active employee accounts in FC are eligible.
+      operationId: get_employee_profile
+      x-required-roles:
+        - EMPLOYEE
+      x-implementation-priority: P0
+      x-production-mounted: true
+      responses:
+        "200":
+          description: Public employee profile; no authentication fields
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/EmployeeProfile"
+                required:
+                  - data
+                additionalProperties: false
+        "401":
+          $ref: "#/components/responses/EmployeeUnauthorized"
+        "403":
+          $ref: "#/components/responses/EmployeeForbidden"
+        "404":
+          $ref: "#/components/responses/EmployeeNotFound"
+        "500":
+          $ref: "#/components/responses/EmployeeInternalError"
+        "503":
+          $ref: "#/components/responses/EmployeeConfigurationError"
+      x-implementation-status: implemented
+  /employee/cases:
+    post:
+      tags:
+        - Employee
+      summary: Create and submit the authenticated employee's own clearance case
+      description: Authenticated linked FC Employee submits the existing form. Atomically snapshots fourteen configured stages and evaluates in order; pauses on the first issue or incomplete evaluation. No questionnaire or HR gate. Duplicate active cases return 409.
+      operationId: post_employee_cases
+      x-required-roles:
+        - EMPLOYEE
+      x-implementation-priority: P0
+      x-production-mounted: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateEmployeeCaseRequest"
+            example:
+              lastWorkingDate: 2026-12-31
+              reasonForLeaving: Fictional resignation
+              employeeRemarks: null
+      responses:
+        "201":
+          description: Saved sequential case with fourteen stages; may be IN_PROGRESS, ACTION_REQUIRED or COMPLETED.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/CaseDetail"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Malformed JSON; handled by the existing application parser
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/EmployeeUnauthorized"
+        "403":
+          $ref: "#/components/responses/EmployeeForbidden"
+        "404":
+          $ref: "#/components/responses/EmployeeNotFound"
+        "409":
+          $ref: "#/components/responses/EmployeeConflict"
+        "422":
+          $ref: "#/components/responses/EmployeeValidationError"
+        "500":
+          $ref: "#/components/responses/EmployeeInternalError"
+        "503":
+          $ref: "#/components/responses/EmployeeConfigurationError"
+      x-implementation-status: implemented
+    get:
+      tags:
+        - Employee
+      summary: List own clearance cases
+      description: Own persisted cases newest first. Optional status filter supports historical values. No rule evaluation on GET.
+      operationId: get_employee_cases
+      x-production-mounted: true
+      x-required-roles:
+        - EMPLOYEE
+      x-implementation-priority: P0
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum:
+              - PENDING_SUBMISSION
+              - PENDING_HR_VERIFICATION
+              - IN_PROGRESS
+              - ACTION_REQUIRED
+              - AWAITING_APPROVAL
+              - RETURNED_FOR_CORRECTION
+              - COMPLETED
+              - CANCELLED
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/CaseList"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Malformed JSON; handled by the existing application parser
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/EmployeeUnauthorized"
+        "403":
+          $ref: "#/components/responses/EmployeeForbidden"
+        "404":
+          $ref: "#/components/responses/EmployeeNotFound"
+        "422":
+          $ref: "#/components/responses/EmployeeValidationError"
+        "500":
+          $ref: "#/components/responses/EmployeeInternalError"
+        "503":
+          $ref: "#/components/responses/EmployeeConfigurationError"
+      x-implementation-status: implemented
+  /employee/cases/{caseId}:
+    get:
+      tags:
+        - Employee
+      summary: Read own case, stages, issues and approvals
+      description: Own persisted case and stages, safe reasons, issues and sequential eligibility. Foreign/missing IDs return 404; no GET-triggered verification.
+      operationId: get_employee_cases__caseId_
+      x-production-mounted: true
+      x-required-roles:
+        - EMPLOYEE
+      x-implementation-priority: P0
+      parameters:
+        - $ref: "#/components/parameters/caseId"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/CaseDetail"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Malformed JSON; handled by the existing application parser
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/EmployeeUnauthorized"
+        "403":
+          $ref: "#/components/responses/EmployeeForbidden"
+        "404":
+          $ref: "#/components/responses/EmployeeNotFound"
+        "422":
+          $ref: "#/components/responses/EmployeeValidationError"
+        "500":
+          $ref: "#/components/responses/EmployeeInternalError"
+        "503":
+          $ref: "#/components/responses/EmployeeConfigurationError"
+      x-implementation-status: implemented
+  /employee/cases/{caseId}/submit:
+    post:
+      tags:
+        - Employee
+      summary: Submit HR-initiated clearance case
+      description: Unimplemented legacy design. Legacy planned HR-initiation flow outside Issue 11; not implemented by the employee case router. Issue 11 self-submits through POST /employee/cases and starts stages LOCKED.
+      deprecated: true
+      x-implementation-status: legacy-planned-unimplemented
+      operationId: post_employee_cases__caseId__submit
+      x-required-roles:
+        - EMPLOYEE
+      x-implementation-priority: P0
+      parameters:
+        - $ref: "#/components/parameters/caseId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubmitCaseRequest"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/CaseDetail"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-production-mounted: false
+  /employee/cases/{caseId}/recheck:
+    post:
+      tags:
+        - Employee
+      summary: Recheck the current outstanding Employee department
+      description: Re-evaluates the current outstanding department from the latest server-side record. A remaining issue stays ACTION_REQUIRED with a refreshed reason. Clearance resumes in order after the current area clears; later areas remain WAITING until reached. A stale department or a case without an active hold returns 409 CLEARANCE_STAGE_CHANGED.
+      operationId: post_employee_cases__caseId__recheck
+      x-required-roles:
+        - EMPLOYEE
+      x-implementation-priority: P1
+      parameters:
+        - $ref: "#/components/parameters/caseId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmployeeRecheckRequest"
+            example:
+              departmentId: 11111111-1111-4111-8111-111111111111
+      responses:
+        "200":
+          description: Refreshed persisted case, whether the hold remains or clearance advances.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/CaseDetail"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/EmployeeUnauthorized"
+        "403":
+          $ref: "#/components/responses/EmployeeForbidden"
+        "404":
+          $ref: "#/components/responses/EmployeeNotFound"
+        "409":
+          $ref: "#/components/responses/EmployeeConflict"
+        "422":
+          $ref: "#/components/responses/EmployeeValidationError"
+        "500":
+          $ref: "#/components/responses/EmployeeInternalError"
+        "503":
+          $ref: "#/components/responses/EmployeeConfigurationError"
+      x-implementation-status: implemented
+      x-production-mounted: true
+  /notifications:
+    get:
+      summary: List own in-app notifications
+      x-implementation-status: implemented
+      responses:
+        '200':
+          description: Own notifications and total unread count
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - data
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required:
+                    - items
+                    - unreadCount
+                    - nextOffset
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          additionalProperties: false
+                          required:
+                          - id
+                          - type
+                          - title
+                          - message
+                          - createdAt
+                          - readAt
+                          properties:
+                            id:
+                              type: string
+                              format: uuid
+                            type:
+                              type: string
+                              enum:
+                              - SUBMITTED
+                              - ACTION_REQUIRED
+                              - CLEARED
+                              - COMPLETED
+                              - CERTIFICATE_ISSUED
+                            title:
+                              type: string
+                            message:
+                              type: string
+                            createdAt:
+                              type: string
+                              format: date-time
+                            readAt:
+                              type: string
+                              format: date-time
+                              nullable: true
+                      unreadCount:
+                        type: integer
+                      nextOffset:
+                        type: integer
+                        nullable: true
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid or expired token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Student or Employee account required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      x-required-roles:
+      - STUDENT
+      - EMPLOYEE
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 100000
+          default: 0
+      - name: unread
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - 'true'
+          - 'false'
+      description: Newest first, with a stable ID tie-breaker. unread=true filters to unread notifications; false or omission
+        returns all.
+  /notifications/read-all:
+    post:
+      summary: Mark own notifications as read
+      x-implementation-status: implemented
+      responses:
+        '204':
+          description: Success with empty body
+        '401':
+          description: Invalid or expired token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Student or Employee account required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      x-required-roles:
+      - STUDENT
+      - EMPLOYEE
+  /notifications/{notificationId}/read:
+    post:
+      summary: Mark an owned notification as read
+      x-implementation-status: implemented
+      responses:
+        '204':
+          description: Success with empty body
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid or expired token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Student or Employee account required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND for a missing or foreign notification
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      x-required-roles:
+      - STUDENT
+      - EMPLOYEE
+      parameters:
+      - name: notificationId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+  /hr/employees:
+    get:
+      tags:
+        - HR
+      summary: Search FC employee records
+      description: Unimplemented legacy design. No employees from other faculties in Part 1.
+      operationId: get_hr_employees
+      x-required-roles:
+        - HR_OFFICER
+        - SYSTEM_ADMIN
+      x-implementation-priority: P0
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/EmployeeList"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: legacy-planned-unimplemented
+      x-production-mounted: false
+  /hr/cases:
+    post:
+      tags:
+        - HR
+      summary: Initiate and activate an employee clearance case
+      description: Unimplemented legacy design. Legacy planned HR-initiation flow outside Issue 11; not implemented by the employee case router. Its employeeId body is for authorized HR use only and must not be reused for employee self-submission.
+      deprecated: true
+      x-implementation-status: legacy-planned-unimplemented
+      operationId: post_hr_cases
+      x-required-roles:
+        - HR_OFFICER
+        - SYSTEM_ADMIN
+      x-implementation-priority: P0
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCaseRequest"
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/CaseDetail"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-production-mounted: false
+    get:
+      tags:
+        - HR
+      summary: Retired Employee HR operation
+      description: "Issue #37 removes this operation from the mounted API. Returns route-not-found (404); do not call."
+      x-implementation-status: retired
+      x-production-mounted: false
+      x-required-roles:
+        - HR_OFFICER
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/EmployeeRequestStatus"
+      responses:
+        "404":
+          description: Retired route is not mounted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      operationId: get_hr_cases
+      deprecated: true
+  /hr/cases/{caseId}:
+    get:
+      tags:
+        - HR
+      summary: Retired Employee HR operation
+      description: "Issue #37 removes this operation from the mounted API. Returns route-not-found (404); do not call."
+      x-implementation-status: retired
+      x-production-mounted: false
+      x-required-roles:
+        - HR_OFFICER
+      parameters:
+        - $ref: "#/components/parameters/caseId"
+      responses:
+        "404":
+          description: Retired route is not mounted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      operationId: get_hr_case
+      deprecated: true
+    patch:
+      tags:
+        - HR
+      summary: Correct case metadata
+      description: Unimplemented legacy design. Only before submission or during RETURNED_FOR_CORRECTION, subject to restrictions.
+      operationId: patch_hr_cases__caseId_
+      x-required-roles:
+        - HR_OFFICER
+        - SYSTEM_ADMIN
+      x-implementation-priority: P1
+      parameters:
+        - $ref: "#/components/parameters/caseId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCaseRequest"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/CaseDetail"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: legacy-planned-unimplemented
+      x-production-mounted: false
+  /hr/cases/{caseId}/recheck:
+    post:
+      tags:
+        - HR
+      summary: Recheck one outstanding stage after authorized demo-data change
+      description: Unimplemented legacy design. A resolution alone does not guarantee pass; rule engine reads current controlled data.
+      operationId: post_hr_cases__caseId__recheck
+      x-required-roles:
+        - HR_OFFICER
+        - SYSTEM_ADMIN
+      x-implementation-priority: P1
+      parameters:
+        - $ref: "#/components/parameters/caseId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecheckRequest"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/CaseDetail"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: legacy-planned-unimplemented
+      x-production-mounted: false
+  /hr/cases/{caseId}/resume-approval:
+    post:
+      tags:
+        - HR
+      summary: Return corrected request to approval queue
+      description: Unimplemented legacy design. Revalidate relevant clearance evidence; exact institutional re-approval policy remains OPEN.
+      operationId: post_hr_cases__caseId__resume_approval
+      x-required-roles:
+        - HR_OFFICER
+        - SYSTEM_ADMIN
+      x-implementation-priority: P1
+      parameters:
+        - $ref: "#/components/parameters/caseId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResumeApprovalRequest"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/CaseDetail"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: legacy-planned-unimplemented
+      x-production-mounted: false
+  /hr/cases/{caseId}/cancel:
+    post:
+      tags:
+        - HR
+      summary: Cancel active clearance case
+      description: Unimplemented legacy design. Requires non-empty reason; cannot cancel completed cases under MVP policy.
+      operationId: post_hr_cases__caseId__cancel
+      x-required-roles:
+        - HR_OFFICER
+        - SYSTEM_ADMIN
+      x-implementation-priority: P1
+      parameters:
+        - $ref: "#/components/parameters/caseId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CancelCaseRequest"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/CaseDetail"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: legacy-planned-unimplemented
+      x-production-mounted: false
+  /approver/approvals:
+    get:
+      tags:
+        - Approver
+      summary: List authority approval steps assigned to current user
+      description: Unimplemented legacy design. Default filter PENDING; only assigned approver can decide.
+      operationId: get_approver_approvals
+      x-required-roles:
+        - APPROVER
+      x-implementation-priority: P1
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: &a3
+              - WAITING
+              - PENDING
+              - APPROVED
+              - RETURNED
+              - SKIPPED
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ApprovalList"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: legacy-planned-unimplemented
+      x-production-mounted: false
+  /approver/cases/{caseId}:
+    get:
+      tags:
+        - Approver
+      summary: Read assigned clearance request for final review
+      description: Unimplemented legacy design. Only requests with approval assigned to current approver.
+      operationId: get_approver_cases__caseId_
+      x-required-roles:
+        - APPROVER
+      x-implementation-priority: P1
+      parameters:
+        - $ref: "#/components/parameters/caseId"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/CaseDetail"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: legacy-planned-unimplemented
+      x-production-mounted: false
+  /approver/approvals/{approvalId}/approve:
+    post:
+      tags:
+        - Approver
+      summary: Human authority approves one pending step
+      description: "Unimplemented legacy design. Atomic transition: save approver/position/time/audit; activate next or complete."
+      operationId: post_approver_approvals__approvalId__approve
+      x-required-roles:
+        - APPROVER
+      x-implementation-priority: P1
+      parameters:
+        - $ref: "#/components/parameters/approvalId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApproveRequest"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ApprovalResult"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: legacy-planned-unimplemented
+      x-production-mounted: false
+  /approver/approvals/{approvalId}/return:
+    post:
+      tags:
+        - Approver
+      summary: Human authority returns request with remarks
+      description: Unimplemented legacy design. Request becomes RETURNED_FOR_CORRECTION and HR is notified.
+      operationId: post_approver_approvals__approvalId__return
+      x-required-roles:
+        - APPROVER
+      x-implementation-priority: P1
+      parameters:
+        - $ref: "#/components/parameters/approvalId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReturnRequest"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ApprovalResult"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: legacy-planned-unimplemented
+      x-production-mounted: false
+  /admin/reference/categories:
+    get:
+      tags:
+        - System Admin
+      summary: List employee categories
+      description: Unimplemented legacy design. Setup and configuration UI.
+      operationId: get_admin_reference_categories
+      x-required-roles:
+        - SYSTEM_ADMIN
+      x-implementation-priority: P1
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/GenericList"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: legacy-planned-unimplemented
+      x-production-mounted: false
+  /admin/reference/departments:
+    get:
+      tags:
+        - System Admin
+      summary: List available clearance departments
+      description: Unimplemented legacy design. Catalog does not mean all departments are mandatory.
+      operationId: get_admin_reference_departments
+      x-required-roles:
+        - SYSTEM_ADMIN
+      x-implementation-priority: P1
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/GenericList"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: legacy-planned-unimplemented
+      x-production-mounted: false
+  /admin/reference/authorities:
+    get:
+      tags:
+        - System Admin
+      summary: List authority positions
+      description: Unimplemented legacy design. Catalog does not mean all four authorities sign every case.
+      operationId: get_admin_reference_authorities
+      x-required-roles:
+        - SYSTEM_ADMIN
+      x-implementation-priority: P1
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/GenericList"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: legacy-planned-unimplemented
+      x-production-mounted: false
+  /admin/workflows:
+    get:
+      tags:
+        - System Admin
+      summary: List versioned templates and mappings
+      description: Unimplemented legacy design. Review the Monday-confirmed category mapping.
+      operationId: get_admin_workflows
+      x-required-roles:
+        - SYSTEM_ADMIN
+      x-implementation-priority: P1
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/GenericList"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: legacy-planned-unimplemented
+      x-production-mounted: false
+    post:
+      tags:
+        - System Admin
+      summary: Create new workflow-template version
+      description: Unimplemented legacy design. Create a NEW version; do not modify a version used by cases.
+      operationId: post_admin_workflows
+      x-required-roles:
+        - SYSTEM_ADMIN
+      x-implementation-priority: P1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateWorkflowRequest"
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/WorkflowResult"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: legacy-planned-unimplemented
+      x-production-mounted: false
+  /admin/workflows/{templateId}/activate:
+    post:
+      tags:
+        - System Admin
+      summary: Activate selected category template version
+      description: Unimplemented legacy design. Deactivate old template atomically for the category; preserve old request snapshots.
+      operationId: post_admin_workflows__templateId__activate
+      x-required-roles:
+        - SYSTEM_ADMIN
+      x-implementation-priority: P1
+      parameters:
+        - $ref: "#/components/parameters/templateId"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/WorkflowResult"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: legacy-planned-unimplemented
+      x-production-mounted: false
+  /admin/demo-data/{employeeId}/{departmentId}:
+    put:
+      tags:
+        - System Admin
+      summary: Set controlled/demo department record
+      description: Unimplemented legacy design. FYP simulation data only; never a real Finance or HR DB write.
+      operationId: put_admin_demo_data__employeeId___departmentId_
+      x-required-roles:
+        - SYSTEM_ADMIN
+      x-implementation-priority: P1
+      parameters:
+        - $ref: "#/components/parameters/employeeId"
+        - $ref: "#/components/parameters/departmentId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DemoDataRequest"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/DemoDataResult"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: legacy-planned-unimplemented
+      x-production-mounted: false
+  /admin/users:
+    get:
+      tags:
+        - System Admin
+      summary: List system accounts and roles
+      description: Unimplemented legacy design. Useful for dashboard; accounts may be seeded initially.
+      operationId: get_admin_users
+      x-required-roles:
+        - SYSTEM_ADMIN
+      x-implementation-priority: P2
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/GenericList"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: legacy-planned-unimplemented
+      x-production-mounted: false
+    post:
+      tags:
+        - System Admin
+      summary: Create a role-based account
+      description: Unimplemented legacy design. No open self-registration; password is hashed server-side.
+      operationId: post_admin_users
+      x-required-roles:
+        - SYSTEM_ADMIN
+      x-implementation-priority: P2
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateUserRequest"
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/CurrentUser"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: legacy-planned-unimplemented
+      x-production-mounted: false
+  /certificates/{certificateId}/download:
+    get:
+      tags:
+        - Certificates
+      summary: Download authorized certificate PDF
+      description: Unimplemented legacy design. Employee own certificate; HR sees FC case only.
+      operationId: get_certificates__certificateId__download
+      x-required-roles:
+        - EMPLOYEE
+        - HR_OFFICER
+        - SYSTEM_ADMIN
+      x-implementation-priority: P1
+      parameters:
+        - $ref: "#/components/parameters/certificateId"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: legacy-planned-unimplemented
+      x-production-mounted: false
+  /verify/{token}:
+    get:
+      tags:
+        - Certificates
+      summary: Public verification by unguessable QR token
+      description: Unimplemented legacy design. Return minimal identity/status data; apply rate limiting, never expose approval private remarks.
+      operationId: get_verify__token_
+      x-required-roles:
+        - PUBLIC
+      x-implementation-priority: P1
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/token"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/VerificationResult"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: Not authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: Not authorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Not found or hidden by access policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Invalid state transition or duplicate active request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Semantic validation failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-implementation-status: legacy-planned-unimplemented
+      x-production-mounted: false
+  /hr/cases/{caseId}/confirm-departments:
+    post:
+      tags:
+        - HR
+      summary: Retired Employee HR operation
+      description: "Issue #37 removes this operation from the mounted API. Returns route-not-found (404); do not call."
+      x-implementation-status: retired
+      x-production-mounted: false
+      x-required-roles:
+        - HR_OFFICER
+      parameters:
+        - $ref: "#/components/parameters/caseId"
+      responses:
+        "404":
+          description: Retired route is not mounted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      operationId: post_hr_confirm_departments
+      deprecated: true
+  /auth/student/signup/start:
+    post:
+      operationId: studentSignupStart
+      tags:
+        - Student signup
+      summary: Request a Student signup verification code
+      description: Normalize the exact university address and request an OTP only for an eligible, ready, unregistered roster row. The three user-entered profile fields may be blank in the roster. Generic 202 does not guarantee delivery. Mail is restricted to the configured test recipient. Signup requires explicitly enabled server mail configuration; otherwise valid requests return 503 SIGNUP_UNAVAILABLE.
+      security: []
+      x-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  format: email
+                  maxLength: 254
+                  description: Trim and lowercase before validating the exact domain students.riphah.edu.pk. Uppercase and surrounding whitespace are accepted by the server normalization step. Lookalike domains are rejected.
+              required:
+                - email
+              additionalProperties: false
+            example:
+              email: 000123@students.riphah.edu.pk
+      responses:
+        "202":
+          description: Generic response, including unknown, ineligible, unready, registered or throttled addresses. Does not guarantee mail delivery.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: no-store for responses from the signup router
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                required:
+                  - message
+                additionalProperties: false
+              example:
+                message: If the address is eligible for signup, a verification code will be sent.
+        "400":
+          description: Invalid request data
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: no-store for responses from the signup router
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                    additionalProperties: false
+                required:
+                  - error
+                additionalProperties: false
+              example:
+                error:
+                  code: VALIDATION_ERROR
+                  message: Invalid request data
+        "503":
+          description: Student signup is temporarily unavailable
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: no-store for responses from the signup router
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                    additionalProperties: false
+                required:
+                  - error
+                additionalProperties: false
+              example:
+                error:
+                  code: SIGNUP_UNAVAILABLE
+                  message: Student signup is temporarily unavailable
+      x-production-mounted: true
+      x-required-roles:
+        - PUBLIC
+  /auth/student/signup/verify:
+    post:
+      operationId: studentSignupVerify
+      tags:
+        - Student signup
+      summary: Verify the Student email OTP
+      description: Verify the six-digit string for the original email and roster identity. A successful verification issues a 10-minute single-use signup proof. No bearer token required. Signup requires explicitly enabled server mail configuration; otherwise valid requests return 503 SIGNUP_UNAVAILABLE.
+      security: []
+      x-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  format: email
+                  maxLength: 254
+                  description: Trim and lowercase before validating the exact domain students.riphah.edu.pk. Uppercase and surrounding whitespace are accepted by the server normalization step. Lookalike domains are rejected.
+                otp:
+                  type: string
+                  pattern: ^[0-9]{6}$
+                  description: Six-digit server-generated code; preserve leading zeroes.
+              required:
+                - email
+                - otp
+              additionalProperties: false
+            example:
+              email: 000123@students.riphah.edu.pk
+              otp: "001234"
+      responses:
+        "200":
+          description: Returns a one-time proof, valid for 600 seconds under current defaults.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: no-store for responses from the signup router
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  signupProof:
+                    type: string
+                    pattern: ^[a-f0-9]{64}$
+                    description: Short-lived single-use proof; treat as a secret.
+                  expiresIn:
+                    type: integer
+                    example: 600
+                required:
+                  - signupProof
+                  - expiresIn
+                additionalProperties: false
+              example:
+                signupProof: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                expiresIn: 600
+        "400":
+          description: Invalid input or rejected credential.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: no-store for responses from the signup router
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                          - INVALID_SIGNUP_CODE
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                    additionalProperties: false
+                required:
+                  - error
+                additionalProperties: false
+              example:
+                error:
+                  code: INVALID_SIGNUP_CODE
+                  message: Invalid or expired verification code
+        "503":
+          description: Student signup is temporarily unavailable
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: no-store for responses from the signup router
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                    additionalProperties: false
+                required:
+                  - error
+                additionalProperties: false
+              example:
+                error:
+                  code: SIGNUP_UNAVAILABLE
+                  message: Student signup is temporarily unavailable
+      x-production-mounted: true
+      x-required-roles:
+        - PUBLIC
+  /auth/student/signup/complete:
+    post:
+      operationId: studentSignupComplete
+      tags:
+        - Student signup
+      summary: Create the Student account and consume the signup proof
+      description: Use the actual signup proof, matching passwords and the three Student-entered profile fields. The official email, name, SAP ID and program come from the roster. Account creation, profile insertion and proof consumption are atomic. No JWT is issued until shared login. Signup requires explicitly enabled server mail configuration; otherwise valid requests return 503 SIGNUP_UNAVAILABLE.
+      security: []
+      x-implementation-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                signupProof:
+                  type: string
+                  pattern: ^[a-f0-9]{64}$
+                  description: Short-lived single-use proof; treat as a secret.
+                password:
+                  type: string
+                  minLength: 12
+                  maxLength: 128
+                  format: password
+                  writeOnly: true
+                confirmPassword:
+                  type: string
+                  minLength: 12
+                  maxLength: 128
+                  format: password
+                  writeOnly: true
+                  description: Must exactly match password.
+                registrationNumber:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                  description: Student-entered nonblank text; trim outer whitespace, reject control characters, preserve leading zeros. Do not infer a format.
+                fatherName:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                  description: Student-entered nonblank text; trim outer whitespace, reject control characters, preserve leading zeros. Do not infer a format.
+                semester:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                  description: Student-entered nonblank text; trim outer whitespace, reject control characters, preserve leading zeros. Do not infer a format.
+              required:
+                - signupProof
+                - password
+                - confirmPassword
+                - registrationNumber
+                - fatherName
+                - semester
+              additionalProperties: false
+            example:
+              signupProof: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+              password: Fictional-password-123!
+              confirmPassword: Fictional-password-123!
+              registrationNumber: "000045"
+              fatherName: Fictional Parent
+              semester: "08"
+      responses:
+        "201":
+          description: Account and Student profile created atomically; no JWT is issued by signup.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: no-store for responses from the signup router
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                required:
+                  - message
+                additionalProperties: false
+              example:
+                message: Student signup completed. Sign in with your account.
+        "400":
+          description: Invalid input or rejected credential.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: no-store for responses from the signup router
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                          - INVALID_SIGNUP_PROOF
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                    additionalProperties: false
+                required:
+                  - error
+                additionalProperties: false
+              example:
+                error:
+                  code: INVALID_SIGNUP_PROOF
+                  message: Invalid or expired signup proof
+        "503":
+          description: Student signup is temporarily unavailable
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              description: no-store for responses from the signup router
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                    additionalProperties: false
+                required:
+                  - error
+                additionalProperties: false
+              example:
+                error:
+                  code: SIGNUP_UNAVAILABLE
+                  message: Student signup is temporarily unavailable
+      x-production-mounted: true
+      x-required-roles:
+        - PUBLIC
+  /auth/employee/signup/start:
+    post:
+      operationId: employeeSignupStart
+      tags: [Employee signup]
+      summary: Request an OTP in local Mailpit
+      description: Available only in the verified local Employee demo. Responses use Cache-Control no-store.
+      security: []
+      x-implementation-status: implemented
+      x-production-mounted: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  maxLength: 254
+                  pattern: '^employee(0[1-9]|1[0-5])@riphah[.]edu[.]pk$'
+                  description: Exact fictional allowlist after trim and lowercase.
+      responses:
+        "202":
+          description: Signup request accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message: {type: string}
+        "400":
+          description: Invalid signup data or an invalid or expired OTP or proof
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Employee demo routes are disabled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Employee demo signup is temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /auth/employee/signup/verify:
+    post:
+      operationId: employeeSignupVerify
+      tags: [Employee signup]
+      summary: Exchange a valid OTP for a signup proof
+      description: Available only in the verified local Employee demo. Responses use Cache-Control no-store.
+      security: []
+      x-implementation-status: implemented
+      x-production-mounted: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, otp]
+              properties:
+                email:
+                  type: string
+                  maxLength: 254
+                  pattern: '^employee(0[1-9]|1[0-5])@riphah[.]edu[.]pk$'
+                  description: Exact fictional allowlist after trim and lowercase.
+                otp:
+                  type: string
+                  pattern: '^[0-9]{6}$'
+      responses:
+        "200":
+          description: OTP verified
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [signupProof, expiresIn]
+                properties:
+                  signupProof: {type: string}
+                  expiresIn: {type: integer, description: Proof lifetime in seconds}
+        "400":
+          description: Invalid signup data or an invalid or expired OTP or proof
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Employee demo routes are disabled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Employee demo signup is temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /auth/employee/signup/complete:
+    post:
+      operationId: employeeSignupComplete
+      tags: [Employee signup]
+      summary: Set a password and link the fictional Employee account
+      description: Available only in the verified local Employee demo. Responses use Cache-Control no-store.
+      security: []
+      x-implementation-status: implemented
+      x-production-mounted: false
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [signupProof, password, confirmPassword]
+              properties:
+                signupProof:
+                  type: string
+                  pattern: '^[a-f0-9]{64}$'
+                password:
+                  type: string
+                  format: password
+                  minLength: 12
+                  maxLength: 128
+                confirmPassword:
+                  type: string
+                  format: password
+                  minLength: 12
+                  maxLength: 128
+                  description: Must match password.
+      responses:
+        "201":
+          description: Employee signup completed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message: {type: string}
+        "400":
+          description: Invalid signup data or an invalid or expired OTP or proof
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Employee demo routes are disabled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Employee demo signup is temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /auth/change-password:
+    post:
+      summary: Change the signed-in account password
+      x-implementation-status: implemented
+      responses:
+        '204':
+          description: Success with empty body
+        '401':
+          description: Invalid or expired token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Student or Employee account required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '400':
+          description: VALIDATION_ERROR or PASSWORD_CHANGE_REJECTED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      x-required-roles:
+      - STUDENT
+      - EMPLOYEE
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - currentPassword
+              - newPassword
+              - confirmPassword
+              properties:
+                currentPassword:
+                  type: string
+                  format: password
+                  minLength: 1
+                  maxLength: 128
+                newPassword:
+                  type: string
+                  format: password
+                  minLength: 12
+                  maxLength: 128
+                confirmPassword:
+                  type: string
+                  format: password
+                  minLength: 12
+                  maxLength: 128
+      description: Passwords must match and differ from the current password. Success invalidates all previously issued access
+        tokens.
+  /auth/forgot-password/start:
+    post:
+      summary: Request a password recovery code
+      x-implementation-status: implemented
+      responses:
+        '202':
+          description: Generic response regardless of account or delivery availability
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - message
+                properties:
+                  message:
+                    type: string
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - email
+              properties:
+                email:
+                  type: string
+                  format: email
+                  maxLength: 254
+      description: Registered university account only; delivery is server-controlled and throttled. Response deliberately does
+        not disclose eligibility or delivery.
+  /auth/forgot-password/verify:
+    post:
+      summary: Exchange a recovery code for a reset proof
+      x-implementation-status: implemented
+      responses:
+        '200':
+          description: One-time proof with lifetime in seconds
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - data
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required:
+                    - resetProof
+                    - expiresIn
+                    properties:
+                      resetProof:
+                        type: string
+                        pattern: ^[a-f0-9]{64}$
+                      expiresIn:
+                        type: integer
+        '400':
+          description: VALIDATION_ERROR or generic INVALID_RECOVERY
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - email
+              - otp
+              properties:
+                email:
+                  type: string
+                  format: email
+                  maxLength: 254
+                otp:
+                  type: string
+                  pattern: ^[0-9]{6}$
+  /auth/forgot-password/reset:
+    post:
+      summary: Reset password using the recovery proof
+      x-implementation-status: implemented
+      responses:
+        '204':
+          description: Success with empty body
+        '400':
+          description: VALIDATION_ERROR or generic INVALID_RECOVERY
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - resetProof
+              - newPassword
+              - confirmPassword
+              properties:
+                resetProof:
+                  type: string
+                  pattern: ^[a-f0-9]{64}$
+                newPassword:
+                  type: string
+                  format: password
+                  minLength: 12
+                  maxLength: 128
+                confirmPassword:
+                  type: string
+                  format: password
+                  minLength: 12
+                  maxLength: 128
+      description: Success consumes the proof and invalidates all previously issued access tokens.
+  /certificates/{clearanceId}/pdf:
+    get:
+      summary: Issue once and download own clearance certificate
+      x-implementation-status: implemented
+      responses:
+        '200':
+          description: PDF with a scannable verification QR and a safe attachment filename
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid or expired token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Student or Employee account required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: NOT_FOUND for a missing or foreign clearance record
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: CERTIFICATE_INELIGIBLE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: CERTIFICATE_UNAVAILABLE for missing configuration, legacy or revoked record
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      x-required-roles:
+      - STUDENT
+      - EMPLOYEE
+      parameters:
+      - name: clearanceId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      description: Supply the Student request UUID or Employee case UUID for your role. The immutable issued snapshot is reused
+        on repeat downloads.
+  /certificates/verify/{token}:
+    get:
+      summary: Verify a clearance certificate QR token
+      x-implementation-status: implemented
+      responses:
+        '200':
+          description: Valid certificate with minimal public metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - data
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required:
+                    - valid
+                    - reference
+                    - type
+                    - issuedAt
+                    properties:
+                      valid:
+                        type: boolean
+                        enum:
+                        - true
+                      reference:
+                        type: string
+                      type:
+                        type: string
+                        enum:
+                        - STUDENT
+                        - EMPLOYEE
+                      issuedAt:
+                        type: string
+                        format: date-time
+        '404':
+          description: Unknown, invalid or revoked token
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - data
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required:
+                    - valid
+                    properties:
+                      valid:
+                        type: boolean
+                        enum:
+                        - false
+        '429':
+          description: RATE_LIMITED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+      description: Only 64-character lowercase hex tokens can verify. Rate limited per IP and globally.
+
+components:
+  responses:
+    StudentUnauthorized:
+      description: "401 UNAUTHORIZED: invalid, absent, expired or inactive-user JWT."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    StudentForbidden:
+      description: "403 FORBIDDEN: verified account is not a Student."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    StudentNotFound:
+      description: 404 STUDENT_PROFILE_NOT_FOUND for an absent linked profile, or NOT_FOUND for a missing or foreign request. Foreign existence is never disclosed.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    StudentValidationError:
+      description: 422 VALIDATION_ERROR for invalid fields, UUID or query parameters; PROFILE_MISMATCH for submitted academic values differing from the stored profile.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    StudentInternalError:
+      description: "500 INTERNAL_SERVER_ERROR: sanitized unexpected failure."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    EmployeeUnauthorized:
+      description: Shared verifier returns UNAUTHORIZED for absent/invalid/expired tokens, inactive/absent users or signed/database role mismatch. The Employee principal/service seam can return UNAUTHENTICATED for a missing/malformed principal or absent user.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    EmployeeForbidden:
+      description: Shared role gate rejects non-EMPLOYEE accounts; the Employee service also rejects ineligible role/activity or non-FC profiles; FORBIDDEN. An inactive user detected by shared authentication returns 401 first.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    EmployeeNotFound:
+      description: Linked employee or owned case not found; NOT_FOUND
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    EmployeeConflict:
+      description: Existing nonterminal case, request-code conflict, concurrent case creation conflict, or CLEARANCE_STAGE_CHANGED on recheck
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    EmployeeValidationError:
+      description: Invalid strict body, UUID path or status query; VALIDATION_ERROR
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    EmployeeConfigurationError:
+      description: Active category workflow missing or configuration ineligible; WORKFLOW_NOT_CONFIGURED or WORKFLOW_CONFIGURATION_INVALID
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    EmployeeInternalError:
+      description: Unexpected failure; INTERNAL_SERVER_ERROR without driver details or credentials
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    StudentUnavailable:
+      description: 503 STUDENT_CONFIGURATION_INVALID, REQUEST_REFERENCE_UNAVAILABLE or REQUEST_CREATION_UNAVAILABLE. No partial submission is committed.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Current HS256 JWT; issuer e-clearance-backend, audience e-clearance-api, shared users.id in sub. Shared verifier reloads the active user and checks signed/database role agreement.
+  parameters:
+    caseId:
+      name: caseId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    issueId:
+      name: issueId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    notificationId:
+      name: notificationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    approvalId:
+      name: approvalId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    employeeId:
+      name: employeeId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    departmentId:
+      name: departmentId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    certificateId:
+      name: certificateId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    templateId:
+      name: templateId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    token:
+      name: token
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 24
+  schemas:
+    StudentProfile:
+      type: object
+      required:
+        - sapId
+        - studentName
+        - registrationNumber
+        - fatherName
+        - program
+        - semester
+      additionalProperties: false
+      properties:
+        sapId:
+          type: string
+          readOnly: true
+          description: Unique opaque SAP string from student_profiles.sap_id; preserve case and leading zeros.
+        studentName:
+          type: string
+          readOnly: true
+          description: Current users.fullName; captured at request submission.
+        registrationNumber:
+          type: string
+          minLength: 1
+          pattern: \S
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
+        fatherName:
+          type: string
+          minLength: 1
+          pattern: \S
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
+        program:
+          type: string
+          minLength: 1
+          pattern: \S
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
+        semester:
+          type: string
+          minLength: 1
+          pattern: \S
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
+      description: Linked profile resolved using verified JWT users.id. No client owner selector or profile editing endpoint.
+    StudentRequestReason:
+      type: string
+      enum:
+        - degree completed
+        - discontinuing studies
+    CreateStudentRequest:
+      type: object
+      required:
+        - registrationNumber
+        - fatherName
+        - program
+        - semester
+        - reason
+      additionalProperties: false
+      properties:
+        registrationNumber:
+          type: string
+          minLength: 1
+          pattern: \S
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
+        fatherName:
+          type: string
+          minLength: 1
+          pattern: \S
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
+        program:
+          type: string
+          minLength: 1
+          pattern: \S
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
+        semester:
+          type: string
+          minLength: 1
+          pattern: \S
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
+        reason:
+          $ref: "#/components/schemas/StudentRequestReason"
+      description: Exactly five fields. Academic strings must exactly match PostgreSQL profile values. Identity and status fields are rejected.
+    StudentDepartmentCode:
+      type: string
+      enum:
+        - LIBRARY
+        - FEE_DUES
+        - STUDENT_SERVICE
+        - LABORATORY
+        - COORDINATION_OFFICE
+    StudentDepartmentStatus:
+      type: string
+      enum:
+        - PENDING
+        - IN_REVIEW
+        - CLEARED
+        - ACTION_REQUIRED
+        - NOT_REQUIRED
+        - WAITING
+    StudentDepartmentApplicability:
+      type: string
+      enum:
+        - REQUIRED
+        - NOT_REQUIRED
+        - UNDETERMINED
+    StudentDepartment:
+      type: object
+      required:
+        - departmentCode
+        - displayName
+        - applicability
+        - status
+        - remarks
+        - updatedAt
+      additionalProperties: false
+      properties:
+        departmentCode:
+          $ref: "#/components/schemas/StudentDepartmentCode"
+        displayName:
+          type: string
+        applicability:
+          $ref: "#/components/schemas/StudentDepartmentApplicability"
+        status:
+          $ref: "#/components/schemas/StudentDepartmentStatus"
+        remarks:
+          type: string
+          nullable: true
+          description: Nullable approved configured plain text (up to 500 characters) from separate student-visible storage. Never historical private remarks or raw evidence. Null when wording is not configured or for cleared rows.
+          maxLength: 500
+        updatedAt:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+          description: Null until an actual department update is recorded.
+      description: >-
+        The response includes all five persisted department results. For sequential requests, WAITING marks a required department whose check is queued behind an earlier hold. The server computes and saves results from department evidence.
+      oneOf:
+        - properties:
+            applicability:
+              enum:
+                - REQUIRED
+            status:
+              enum:
+                - PENDING
+                - IN_REVIEW
+                - CLEARED
+                - ACTION_REQUIRED
+                - WAITING
+        - properties:
+            applicability:
+              enum:
+                - NOT_REQUIRED
+            status:
+              enum:
+                - NOT_REQUIRED
+        - properties:
+            applicability:
+              enum:
+                - UNDETERMINED
+            status:
+              enum:
+                - PENDING
+    StudentRequestSummary:
+      type: object
+      required:
+        - id
+        - requestReference
+        - reason
+        - status
+        - isActive
+        - submittedAt
+        - closedAt
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        requestReference:
+          type: string
+          readOnly: true
+          description: "Stable Student reference: SC- followed by 32 uppercase UUID hex characters. Not an ordered sequence."
+        reason:
+          $ref: "#/components/schemas/StudentRequestReason"
+        status:
+          $ref: "#/components/schemas/StudentRequestStatus"
+        isActive:
+          type: boolean
+          readOnly: true
+          description: True exactly when status is IN_PROGRESS.
+        submittedAt:
+          type: string
+          format: date-time
+          readOnly: true
+        closedAt:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+    StudentRequest:
+      type: object
+      required:
+        - id
+        - requestReference
+        - reason
+        - status
+        - isActive
+        - submittedAt
+        - closedAt
+        - sapId
+        - studentName
+        - registrationNumber
+        - fatherName
+        - program
+        - semester
+        - departments
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        requestReference:
+          type: string
+          readOnly: true
+          description: "Stable Student reference: SC- followed by 32 uppercase UUID hex characters. Not an ordered sequence."
+        reason:
+          $ref: "#/components/schemas/StudentRequestReason"
+        status:
+          $ref: "#/components/schemas/StudentRequestStatus"
+        isActive:
+          type: boolean
+          readOnly: true
+          description: True exactly when status is IN_PROGRESS.
+        submittedAt:
+          type: string
+          format: date-time
+          readOnly: true
+        closedAt:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        sapId:
+          type: string
+          readOnly: true
+          description: Unique opaque SAP string from student_profiles.sap_id; preserve case and leading zeros.
+        studentName:
+          type: string
+          readOnly: true
+          description: Current users.fullName; captured at request submission.
+        registrationNumber:
+          type: string
+          minLength: 1
+          pattern: \S
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
+        fatherName:
+          type: string
+          minLength: 1
+          pattern: \S
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
+        program:
+          type: string
+          minLength: 1
+          pattern: \S
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
+        semester:
+          type: string
+          minLength: 1
+          pattern: \S
+          description: Nonblank string, retained exactly; must match the stored profile on submission.
+        departments:
+          type: array
+          minItems: 5
+          maxItems: 5
+          items:
+            $ref: "#/components/schemas/StudentDepartment"
+      description: Submission-time profile identity and academic snapshots. Subsequent profile changes do not rewrite this request.
+    StudentProgress:
+      type: object
+      required:
+        - requiredCount
+        - clearedRequiredCount
+        - actionRequiredCount
+        - notRequiredCount
+        - undeterminedCount
+      additionalProperties: false
+      properties:
+        requiredCount:
+          type: integer
+          minimum: 0
+        clearedRequiredCount:
+          type: integer
+          minimum: 0
+        actionRequiredCount:
+          type: integer
+          minimum: 0
+        notRequiredCount:
+          type: integer
+          minimum: 0
+        undeterminedCount:
+          type: integer
+          minimum: 0
+      description: Counts are independent. Exemptions and unresolved applicability are tracked separately from clearances.
+    StudentRequestStatus:
+      type: string
+      enum:
+        - IN_PROGRESS
+        - COMPLETED
+        - CANCELLED
+      description: Only IN_PROGRESS occupies the active slot. Closed requests retain their outcome and a recorded closedAt. Automatic completion requires the configured DEPARTMENTS_ONLY policy and five resolved, valid department rows.
+    StudentDashboard:
+      type: object
+      required:
+        - profile
+        - activeRequest
+        - departments
+        - progress
+        - history
+      additionalProperties: false
+      properties:
+        profile:
+          $ref: "#/components/schemas/StudentProfile"
+        activeRequest:
+          type: object
+          required:
+            - id
+            - requestReference
+            - reason
+            - status
+            - isActive
+            - submittedAt
+            - closedAt
+          additionalProperties: false
+          properties:
+            id:
+              type: string
+              format: uuid
+              readOnly: true
+            requestReference:
+              type: string
+              readOnly: true
+              description: "Stable Student reference: SC- followed by 32 uppercase UUID hex characters. Not an ordered sequence."
+            reason:
+              $ref: "#/components/schemas/StudentRequestReason"
+            status:
+              $ref: "#/components/schemas/StudentRequestStatus"
+            isActive:
+              type: boolean
+              readOnly: true
+              description: True exactly when status is IN_PROGRESS.
+            submittedAt:
+              type: string
+              format: date-time
+              readOnly: true
+            closedAt:
+              type: string
+              format: date-time
+              readOnly: true
+              nullable: true
+          nullable: true
+        departments:
+          type: array
+          items:
+            $ref: "#/components/schemas/StudentDepartment"
+        progress:
+          type: object
+          required:
+            - requiredCount
+            - clearedRequiredCount
+            - actionRequiredCount
+            - notRequiredCount
+            - undeterminedCount
+          additionalProperties: false
+          properties:
+            requiredCount:
+              type: integer
+              minimum: 0
+            clearedRequiredCount:
+              type: integer
+              minimum: 0
+            actionRequiredCount:
+              type: integer
+              minimum: 0
+            notRequiredCount:
+              type: integer
+              minimum: 0
+            undeterminedCount:
+              type: integer
+              minimum: 0
+          description: Counts are independent. Exemptions and unresolved applicability are tracked separately from clearances.
+          nullable: true
+        history:
+          type: object
+          required:
+            - closedRequestCount
+            - latestClosedRequest
+          additionalProperties: false
+          properties:
+            closedRequestCount:
+              type: integer
+              minimum: 0
+            latestClosedRequest:
+              type: object
+              required:
+                - id
+                - requestReference
+                - reason
+                - status
+                - isActive
+                - submittedAt
+                - closedAt
+              additionalProperties: false
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                  readOnly: true
+                requestReference:
+                  type: string
+                  readOnly: true
+                  description: "Stable Student reference: SC- followed by 32 uppercase UUID hex characters. Not an ordered sequence."
+                reason:
+                  $ref: "#/components/schemas/StudentRequestReason"
+                status:
+                  $ref: "#/components/schemas/StudentRequestStatus"
+                isActive:
+                  type: boolean
+                  readOnly: true
+                  description: True exactly when status is IN_PROGRESS.
+                submittedAt:
+                  type: string
+                  format: date-time
+                  readOnly: true
+                closedAt:
+                  type: string
+                  format: date-time
+                  readOnly: true
+                  nullable: true
+              nullable: true
+    LoginRequest:
+      description: Exactly one identifier key and password; identifier serves a single Email or SAP ID input.
+      oneOf:
+        - type: object
+          properties:
+            email:
+              type: string
+              format: email
+              description: Existing email login; lowercase lookup without trimming.
+            password:
+              type: string
+              minLength: 1
+          required:
+            - email
+            - password
+          additionalProperties: false
+        - type: object
+          properties:
+            sapId:
+              type: string
+              minLength: 1
+              pattern: \S
+              description: Opaque Student SAP; trim surrounding whitespace, preserving case and leading zeros.
+            password:
+              type: string
+              minLength: 1
+          required:
+            - sapId
+            - password
+          additionalProperties: false
+        - type: object
+          properties:
+            identifier:
+              type: string
+              minLength: 1
+              pattern: \S
+              description: Trim surrounding whitespace; resolve email or exact Student SAP, refusing ambiguous accounts.
+            password:
+              type: string
+              minLength: 1
+          required:
+            - identifier
+            - password
+          additionalProperties: false
+    LoginResult:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        tokenType:
+          type: string
+          enum:
+            - Bearer
+          example: Bearer
+        expiresIn:
+          type: integer
+          minimum: 60
+          maximum: 3600
+          description: JWT_ACCESS_TTL_SECONDS; defaults to 900 seconds
+        user:
+          $ref: "#/components/schemas/CurrentUser"
+      required:
+        - accessToken
+        - tokenType
+        - expiresIn
+        - user
+      additionalProperties: false
+    CurrentUser:
+      type: object
+      description: Verified active shared account. Role comes from the signed token and database agreement.
+      properties:
+        id: &a1
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        fullName:
+          type: string
+        role:
+          type: string
+          enum:
+            - EMPLOYEE
+            - HR_OFFICER
+            - APPROVER
+            - SYSTEM_ADMIN
+            - STUDENT
+      required:
+        - id
+        - email
+        - fullName
+        - role
+      additionalProperties: false
+    CreateCaseRequest:
+      type: object
+      properties:
+        employeeId: *a1
+        lastWorkingDate: &a2
+          type: string
+          format: date
+        reasonForLeaving:
+          type: string
+          minLength: 3
+          maxLength: 500
+      required:
+        - employeeId
+        - lastWorkingDate
+        - reasonForLeaving
+      additionalProperties: false
+    CreateEmployeeCaseRequest:
+      type: object
+      description: Strict existing Employee form. Server selects the configured fourteen-area canonical workflow. Questionnaire, role, identity, status and template fields are rejected. Missing sequential configuration returns 503.
+      properties:
+        lastWorkingDate:
+          type: string
+          format: date
+          description: A real ISO calendar date with year 0001 through 9999; no institutional date cutoff is assumed.
+          pattern: ^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$
+        reasonForLeaving:
+          type: string
+          minLength: 3
+          maxLength: 500
+        employeeRemarks:
+          type: string
+          maxLength: 1000
+          nullable: true
+      required:
+        - lastWorkingDate
+        - reasonForLeaving
+      additionalProperties: false
+    EmployeeCategory:
+      type: object
+      properties:
+        id: *a1
+        code:
+          type: string
+        name:
+          type: string
+      required:
+        - id
+        - code
+        - name
+      additionalProperties: false
+    EmployeeProfile:
+      type: object
+      properties:
+        id: *a1
+        employeeNumber:
+          type: string
+        fullName:
+          type: string
+        designation:
+          type: string
+        facultyCode:
+          type: string
+          enum:
+            - FC
+        departmentName:
+          type: string
+        joiningDate:
+          type: string
+          format: date
+          nullable: true
+        categoryId: *a1
+        category:
+          $ref: "#/components/schemas/EmployeeCategory"
+      required:
+        - id
+        - employeeNumber
+        - fullName
+        - designation
+        - facultyCode
+        - departmentName
+        - joiningDate
+        - categoryId
+        - category
+      additionalProperties: false
+    UpdateCaseRequest:
+      type: object
+      properties:
+        lastWorkingDate: *a2
+        reasonForLeaving:
+          type: string
+          minLength: 3
+        employeeRemarks:
+          type: string
+          nullable: true
+      additionalProperties: false
+    SubmitCaseRequest:
+      type: object
+      properties:
+        employeeRemarks:
+          type: string
+          maxLength: 1000
+          nullable: true
+      additionalProperties: false
+    EmployeeRecheckRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - departmentId
+      properties:
+        departmentId:
+          type: string
+          format: uuid
+          description: Latest case currentDepartmentId.
+    RecheckRequest:
+      type: object
+      properties:
+        stageId: *a1
+      required:
+        - stageId
+      additionalProperties: false
+    ResumeApprovalRequest:
+      type: object
+      properties:
+        remarks:
+          type: string
+          minLength: 3
+      required:
+        - remarks
+      additionalProperties: false
+    CancelCaseRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          minLength: 3
+      required:
+        - reason
+      additionalProperties: false
+    ApproveRequest:
+      type: object
+      properties:
+        remarks:
+          type: string
+          maxLength: 1000
+      additionalProperties: false
+    ReturnRequest:
+      type: object
+      properties:
+        remarks:
+          type: string
+          minLength: 3
+          maxLength: 1000
+      required:
+        - remarks
+      additionalProperties: false
+    DemoDataRequest:
+      type: object
+      properties:
+        values:
+          type: object
+          additionalProperties:
+            oneOf:
+              - type: number
+              - type: boolean
+              - type: string
+          example:
+            outstanding_dues: 0
+      required:
+        - values
+      additionalProperties: false
+    CreateWorkflowRequest:
+      type: object
+      properties:
+        categoryId: *a1
+        name:
+          type: string
+          minLength: 3
+        version:
+          type: integer
+          minimum: 1
+        stages:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            properties:
+              departmentId: *a1
+              ruleId: *a1
+              stepOrder:
+                type: integer
+                minimum: 1
+              isRequired:
+                type: boolean
+            required:
+              - departmentId
+              - ruleId
+              - stepOrder
+            additionalProperties: false
+        approvals:
+          type: array
+          items:
+            type: object
+            properties:
+              positionId: *a1
+              stepOrder:
+                type: integer
+                minimum: 1
+              isRequired:
+                type: boolean
+            required:
+              - positionId
+              - stepOrder
+            additionalProperties: false
+      required:
+        - categoryId
+        - name
+        - version
+        - stages
+        - approvals
+      additionalProperties: false
+    CreateUserRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        fullName:
+          type: string
+        role:
+          type: string
+          enum:
+            - EMPLOYEE
+            - HR_OFFICER
+            - APPROVER
+            - SYSTEM_ADMIN
+        password:
+          type: string
+          minLength: 8
+      required:
+        - email
+        - fullName
+        - role
+        - password
+      additionalProperties: false
+    Stage:
+      type: object
+      properties:
+        id: *a1
+        departmentId: *a1
+        departmentCode:
+          type: string
+        departmentName:
+          type: string
+        stepOrder:
+          type: integer
+          minimum: 1
+        isRequired:
+          type: boolean
+        status:
+          type: string
+          enum:
+            - LOCKED
+            - CHECKING
+            - CLEARED
+            - OUTSTANDING
+            - RECHECKING
+            - SKIPPED
+            - ACTION_REQUIRED
+            - NOT_APPLICABLE
+            - WAITING
+          description: For sequential cases LOCKED maps to WAITING. OUTSTANDING maps to ACTION_REQUIRED and SKIPPED maps to NOT_APPLICABLE. Historical stages retain their original enum values.
+        outstandingNote:
+          type: string
+          nullable: true
+          description: Safe configured or generic actionable text for paused or incomplete verification; null otherwise. Historical values retained.
+        startedAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastCheckedAt:
+          type: string
+          format: date-time
+          nullable: true
+        clearedAt:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+        - id
+        - departmentId
+        - departmentCode
+        - departmentName
+        - stepOrder
+        - isRequired
+        - status
+        - outstandingNote
+        - startedAt
+        - lastCheckedAt
+        - clearedAt
+      additionalProperties: false
+    Approval:
+      type: object
+      properties:
+        id: *a1
+        positionId: *a1
+        stepOrder:
+          type: integer
+        status:
+          type: string
+          enum: *a3
+        assignedUserId:
+          type: string
+          format: uuid
+          nullable: true
+      required:
+        - id
+        - positionId
+        - stepOrder
+        - status
+      additionalProperties: false
+    EmployeeApproval:
+      type: object
+      description: Employee-facing approval progress; no assigned-user identity or private remarks.
+      properties:
+        id: *a1
+        positionId: *a1
+        positionTitle:
+          type: string
+        stepOrder:
+          type: integer
+          minimum: 1
+        isRequired:
+          type: boolean
+        status:
+          type: string
+          enum: *a3
+      required:
+        - id
+        - positionId
+        - positionTitle
+        - stepOrder
+        - isRequired
+        - status
+      additionalProperties: false
+    EmployeeCaseProgress:
+      type: object
+      description: Persisted stage counts. In sequential cases outstandingStages counts ACTION_REQUIRED and skippedStages counts NOT_APPLICABLE. Waiting later departments are included only in totalStages.
+      properties:
+        totalStages:
+          type: integer
+          minimum: 0
+        clearedStages:
+          type: integer
+          minimum: 0
+        outstandingStages:
+          type: integer
+          minimum: 0
+        skippedStages:
+          type: integer
+          minimum: 0
+      required:
+        - totalStages
+        - clearedStages
+        - outstandingStages
+        - skippedStages
+      additionalProperties: false
+    CaseDetail:
+      type: object
+      properties:
+        id: *a1
+        requestCode:
+          type: string
+        employeeId: *a1
+        status:
+          type: string
+          enum:
+            - PENDING_SUBMISSION
+            - PENDING_HR_VERIFICATION
+            - IN_PROGRESS
+            - ACTION_REQUIRED
+            - AWAITING_APPROVAL
+            - RETURNED_FOR_CORRECTION
+            - COMPLETED
+            - CANCELLED
+          description: New sequential cases use IN_PROGRESS, ACTION_REQUIRED and COMPLETED. PENDING_HR_VERIFICATION and other prior lifecycle values are historical only.
+        reasonForLeaving:
+          type: string
+        lastWorkingDate: *a2
+        employeeRemarks:
+          type: string
+          nullable: true
+        initiatedAt:
+          type: string
+          format: date-time
+        submittedAt:
+          type: string
+          format: date-time
+          nullable: true
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+        cancelledAt:
+          type: string
+          format: date-time
+          nullable: true
+        stages:
+          type: array
+          items:
+            $ref: "#/components/schemas/Stage"
+        approvals:
+          type: array
+          items:
+            $ref: "#/components/schemas/EmployeeApproval"
+        issues:
+          type: array
+          items:
+            $ref: "#/components/schemas/Issue"
+        certificateId:
+          type: string
+          format: uuid
+          nullable: true
+        progress:
+          $ref: "#/components/schemas/EmployeeCaseProgress"
+        questionnaireVersion:
+          type: string
+          enum:
+            - v1
+            - null
+          nullable: true
+          deprecated: true
+          description: Historical compatibility only. New sequential cases return null (confirmedDepartmentIds returns an empty array). Not accepted in submissions.
+        questionnaireAnswers:
+          type: object
+          properties:
+            hdsDepartment:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            financeDepartment:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            feesAndDuesDepartment:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            computerServicesDepartment:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            operationsDepartment:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            cmsRepresentative:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            oric:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            storeSection:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            wardenHostel:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            labInchargeOffice:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            informationServicesDepartment:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            wardInchargeNursingDivision:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            pharmacy:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            headOfDepartment:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+          required:
+            - hdsDepartment
+            - financeDepartment
+            - feesAndDuesDepartment
+            - computerServicesDepartment
+            - operationsDepartment
+            - cmsRepresentative
+            - oric
+            - storeSection
+            - wardenHostel
+            - labInchargeOffice
+            - informationServicesDepartment
+            - wardInchargeNursingDivision
+            - pharmacy
+            - headOfDepartment
+          additionalProperties: false
+          description: Historical compatibility only. New sequential cases return null (confirmedDepartmentIds returns an empty array). Not accepted in submissions.
+          nullable: true
+          deprecated: true
+        departmentRecommendation:
+          type: object
+          properties:
+            status:
+              type: string
+              enum:
+                - AVAILABLE
+                - UNAVAILABLE
+            ruleVersion:
+              type: string
+              nullable: true
+            departments:
+              type: array
+              maxItems: 14
+              items:
+                type: object
+                properties:
+                  departmentId:
+                    type: string
+                    format: uuid
+                  departmentCode: &a4
+                    type: string
+                  departmentName: *a4
+                  reason: *a4
+                required:
+                  - departmentId
+                  - departmentCode
+                  - departmentName
+                  - reason
+                additionalProperties: false
+          required:
+            - status
+            - ruleVersion
+            - departments
+          additionalProperties: false
+          description: Historical compatibility only. New sequential cases return null (confirmedDepartmentIds returns an empty array). Not accepted in submissions.
+          nullable: true
+          deprecated: true
+        hrSelection:
+          type: object
+          properties:
+            verifiedAt:
+              type: string
+              format: date-time
+            selectionRevision:
+              type: integer
+              minimum: 1
+          required:
+            - verifiedAt
+            - selectionRevision
+          additionalProperties: false
+          nullable: true
+          deprecated: true
+          description: Historical compatibility only. New sequential cases return null (confirmedDepartmentIds returns an empty array). Not accepted in submissions.
+        confirmedDepartmentIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+          uniqueItems: true
+          description: Historical compatibility only. New sequential cases return null (confirmedDepartmentIds returns an empty array). Not accepted in submissions.
+          deprecated: true
+        workflow:
+          type: string
+          enum:
+            - EMPLOYEE_SEQUENTIAL_V1
+        currentDepartmentId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Current paused or incomplete department UUID; null when resolved. Not a stage ID.
+        certificateEligible:
+          type: boolean
+          description: True only for a completed valid fourteen-department sequential case with resolved decisions and no open issues or approvals. Does not issue a PDF.
+      required:
+        - id
+        - requestCode
+        - employeeId
+        - status
+        - reasonForLeaving
+        - lastWorkingDate
+        - employeeRemarks
+        - initiatedAt
+        - submittedAt
+        - completedAt
+        - cancelledAt
+        - stages
+        - approvals
+        - issues
+        - certificateId
+        - progress
+        - questionnaireVersion
+        - questionnaireAnswers
+        - departmentRecommendation
+        - hrSelection
+        - confirmedDepartmentIds
+      additionalProperties: false
+      description: Persisted owned case. Sequential-only fields are present for EMPLOYEE_SEQUENTIAL_V1; historical cases retain legacy fields and statuses. Reads never evaluate rules.
+    CaseList:
+      type: array
+      items:
+        $ref: "#/components/schemas/CaseDetail"
+    EmployeeList:
+      type: array
+      items:
+        type: object
+        properties:
+          id: *a1
+          employeeNumber:
+            type: string
+          fullName:
+            type: string
+          designation:
+            type: string
+          categoryId: *a1
+        required:
+          - id
+          - employeeNumber
+          - fullName
+        additionalProperties: false
+    NotificationItem:
+      type: object
+      properties:
+        id: *a1
+        title:
+          type: string
+        message:
+          type: string
+        readAt:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+        - id
+        - title
+        - message
+      additionalProperties: false
+    NotificationList:
+      type: array
+      items:
+        $ref: "#/components/schemas/NotificationItem"
+    ApprovalResult:
+      $ref: "#/components/schemas/Approval"
+    ApprovalList:
+      type: array
+      items:
+        $ref: "#/components/schemas/Approval"
+    GenericList:
+      type: array
+      items:
+        type: object
+        additionalProperties: true
+    WorkflowResult:
+      type: object
+      properties:
+        id: *a1
+        categoryId: *a1
+        name:
+          type: string
+        version:
+          type: integer
+        isActive:
+          type: boolean
+      required:
+        - id
+        - categoryId
+        - name
+        - version
+        - isActive
+      additionalProperties: false
+    DemoDataResult:
+      type: object
+      properties:
+        employeeId: *a1
+        departmentId: *a1
+        values:
+          type: object
+          additionalProperties: true
+      required:
+        - employeeId
+        - departmentId
+        - values
+      additionalProperties: false
+    VerificationResult:
+      type: object
+      properties:
+        valid:
+          type: boolean
+        certificateNumber:
+          type: string
+          nullable: true
+        clearanceStatus:
+          type: string
+          enum:
+            - COMPLETED
+            - NOT_VALID
+        issuedAt:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+        - valid
+        - clearanceStatus
+      additionalProperties: false
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            details:
+              type: object
+              nullable: true
+              additionalProperties: true
+          required:
+            - code
+            - message
+          additionalProperties: false
+      required:
+        - error
+      additionalProperties: false
+    Issue:
+      type: object
+      properties:
+        id: *a1
+        requestStageId: *a1
+        status:
+          type: string
+          enum:
+            - OPEN
+            - RESOLVED
+        reason:
+          type: string
+        openedAt:
+          type: string
+          format: date-time
+        resolvedAt:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+        - id
+        - requestStageId
+        - status
+        - reason
+        - openedAt
+        - resolvedAt
+      additionalProperties: false
+    EmployeeRequestStatus:
+      type: string
+      enum:
+        - PENDING_SUBMISSION
+        - PENDING_HR_VERIFICATION
+        - IN_PROGRESS
+        - ACTION_REQUIRED
+        - AWAITING_APPROVAL
+        - RETURNED_FOR_CORRECTION
+        - COMPLETED
+        - CANCELLED
+      description: Includes historical values for persisted case compatibility. No new sequential submission enters PENDING_HR_VERIFICATION.
+    QuestionnaireAnswers:
+      type: object
+      properties:
+        hdsDepartment:
+          type: string
+          enum:
+            - YES
+            - NO
+            - NOT_SURE
+        financeDepartment:
+          type: string
+          enum:
+            - YES
+            - NO
+            - NOT_SURE
+        feesAndDuesDepartment:
+          type: string
+          enum:
+            - YES
+            - NO
+            - NOT_SURE
+        computerServicesDepartment:
+          type: string
+          enum:
+            - YES
+            - NO
+            - NOT_SURE
+        operationsDepartment:
+          type: string
+          enum:
+            - YES
+            - NO
+            - NOT_SURE
+        cmsRepresentative:
+          type: string
+          enum:
+            - YES
+            - NO
+            - NOT_SURE
+        oric:
+          type: string
+          enum:
+            - YES
+            - NO
+            - NOT_SURE
+        storeSection:
+          type: string
+          enum:
+            - YES
+            - NO
+            - NOT_SURE
+        wardenHostel:
+          type: string
+          enum:
+            - YES
+            - NO
+            - NOT_SURE
+        labInchargeOffice:
+          type: string
+          enum:
+            - YES
+            - NO
+            - NOT_SURE
+        informationServicesDepartment:
+          type: string
+          enum:
+            - YES
+            - NO
+            - NOT_SURE
+        wardInchargeNursingDivision:
+          type: string
+          enum:
+            - YES
+            - NO
+            - NOT_SURE
+        pharmacy:
+          type: string
+          enum:
+            - YES
+            - NO
+            - NOT_SURE
+        headOfDepartment:
+          type: string
+          enum:
+            - YES
+            - NO
+            - NOT_SURE
+      required:
+        - hdsDepartment
+        - financeDepartment
+        - feesAndDuesDepartment
+        - computerServicesDepartment
+        - operationsDepartment
+        - cmsRepresentative
+        - oric
+        - storeSection
+        - wardenHostel
+        - labInchargeOffice
+        - informationServicesDepartment
+        - wardInchargeNursingDivision
+        - pharmacy
+        - headOfDepartment
+      additionalProperties: false
+      description: Fourteen explicit answers for the configured v1 contract. Keys are not institutional department codes or verified question wording; never default omitted answers. Server activation requires approved configuration.
+    DepartmentRecommendation:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+            - AVAILABLE
+            - UNAVAILABLE
+        ruleVersion:
+          type: string
+          nullable: true
+        departments:
+          type: array
+          maxItems: 14
+          items:
+            type: object
+            properties:
+              departmentId:
+                type: string
+                format: uuid
+              departmentCode: &a5
+                type: string
+              departmentName: *a5
+              reason: *a5
+            required:
+              - departmentId
+              - departmentCode
+              - departmentName
+              - reason
+            additionalProperties: false
+      required:
+        - status
+        - ruleVersion
+        - departments
+      additionalProperties: false
+      description: Immutable advice, never assignment. UNAVAILABLE has null ruleVersion and empty departments; AVAILABLE has the configured rule version and safe reasons. Legacy cases have null recommendation.
+    HrEmployeeCase:
+      type: object
+      properties:
+        id: &a6
+          type: string
+          format: uuid
+        requestCode:
+          type: string
+        employeeId: *a6
+        status:
+          type: string
+          enum:
+            - PENDING_SUBMISSION
+            - PENDING_HR_VERIFICATION
+            - IN_PROGRESS
+            - ACTION_REQUIRED
+            - AWAITING_APPROVAL
+            - RETURNED_FOR_CORRECTION
+            - COMPLETED
+            - CANCELLED
+        reasonForLeaving:
+          type: string
+        lastWorkingDate:
+          type: string
+          format: date
+        employeeRemarks:
+          type: string
+          nullable: true
+        initiatedAt:
+          type: string
+          format: date-time
+        submittedAt:
+          type: string
+          format: date-time
+          nullable: true
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+        cancelledAt:
+          type: string
+          format: date-time
+          nullable: true
+        stages:
+          type: array
+          items:
+            $ref: "#/components/schemas/Stage"
+        approvals:
+          type: array
+          items:
+            $ref: "#/components/schemas/EmployeeApproval"
+        issues:
+          type: array
+          items:
+            $ref: "#/components/schemas/Issue"
+        certificateId:
+          type: string
+          format: uuid
+          nullable: true
+        progress:
+          $ref: "#/components/schemas/EmployeeCaseProgress"
+        questionnaireVersion:
+          type: string
+          enum:
+            - v1
+            - null
+          nullable: true
+        questionnaireAnswers:
+          type: object
+          properties:
+            hdsDepartment:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            financeDepartment:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            feesAndDuesDepartment:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            computerServicesDepartment:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            operationsDepartment:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            cmsRepresentative:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            oric:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            storeSection:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            wardenHostel:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            labInchargeOffice:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            informationServicesDepartment:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            wardInchargeNursingDivision:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            pharmacy:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+            headOfDepartment:
+              type: string
+              enum:
+                - YES
+                - NO
+                - NOT_SURE
+          required:
+            - hdsDepartment
+            - financeDepartment
+            - feesAndDuesDepartment
+            - computerServicesDepartment
+            - operationsDepartment
+            - cmsRepresentative
+            - oric
+            - storeSection
+            - wardenHostel
+            - labInchargeOffice
+            - informationServicesDepartment
+            - wardInchargeNursingDivision
+            - pharmacy
+            - headOfDepartment
+          additionalProperties: false
+          description: Fourteen explicit answers for the configured v1 contract. Keys are not institutional department codes or verified question wording; never default omitted answers. Server activation requires approved configuration.
+          nullable: true
+        departmentRecommendation:
+          type: object
+          properties:
+            status:
+              type: string
+              enum:
+                - AVAILABLE
+                - UNAVAILABLE
+            ruleVersion:
+              type: string
+              nullable: true
+            departments:
+              type: array
+              maxItems: 14
+              items:
+                type: object
+                properties:
+                  departmentId:
+                    type: string
+                    format: uuid
+                  departmentCode: &a7
+                    type: string
+                  departmentName: *a7
+                  reason: *a7
+                required:
+                  - departmentId
+                  - departmentCode
+                  - departmentName
+                  - reason
+                additionalProperties: false
+          required:
+            - status
+            - ruleVersion
+            - departments
+          additionalProperties: false
+          description: Immutable advice, never assignment. UNAVAILABLE has null ruleVersion and empty departments; AVAILABLE has the configured rule version and safe reasons. Legacy cases have null recommendation.
+          nullable: true
+        hrSelection:
+          type: object
+          properties:
+            verifiedAt:
+              type: string
+              format: date-time
+            selectionRevision:
+              type: integer
+              minimum: 1
+            hrVerifiedById:
+              type: string
+              format: uuid
+          required:
+            - verifiedAt
+            - selectionRevision
+            - hrVerifiedById
+          additionalProperties: false
+          nullable: true
+        confirmedDepartmentIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+          uniqueItems: true
+          description: Only selected persisted stages accompanied by genuine HR confirmation. Empty before HR and for legacy cases, irrespective of historical stages.
+      required:
+        - id
+        - requestCode
+        - employeeId
+        - status
+        - reasonForLeaving
+        - lastWorkingDate
+        - employeeRemarks
+        - initiatedAt
+        - submittedAt
+        - completedAt
+        - cancelledAt
+        - stages
+        - approvals
+        - issues
+        - certificateId
+        - progress
+        - questionnaireVersion
+        - questionnaireAnswers
+        - departmentRecommendation
+        - hrSelection
+        - confirmedDepartmentIds
+      additionalProperties: false
+      description: Staff case projection. Only authenticated scoped HR receives actual selecting HR user ID.
+    HrCase:
+      type: object
+      properties:
+        employee:
+          $ref: "#/components/schemas/EmployeeProfile"
+        case:
+          $ref: "#/components/schemas/HrEmployeeCase"
+        selectionRevision:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+      required:
+        - employee
+        - case
+        - selectionRevision
+      additionalProperties: false
+    ConfirmDepartmentsRequest:
+      type: object
+      properties:
+        departmentIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+          minItems: 1
+          maxItems: 14
+          uniqueItems: true
+          description: Case-insensitive UUID uniqueness; explicit selected set. Empty sets rejected. Server configuration controls valid catalog and category coverage.
+        expectedSelectionRevision:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+      required:
+        - departmentIds
+        - expectedSelectionRevision
+      additionalProperties: false
