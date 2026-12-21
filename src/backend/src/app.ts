@@ -99,13 +99,14 @@ app.use("/api/v1/auth", authRouter);
 app.use("/api/v1/certificates", certificatesRouter);
 app.use("/api/v1/notifications", notificationsRouter);
 
+const cloudDemo = process.env.CLOUD_DEMO_MODE === "true";
 const demo = employeeDemoEnabled();
 if (demo) app.use("/api/v1/auth/employee/signup", createSignupRouter(employeeSignupSchemas, "Employee", createEmployeeSignup(db)));
-if ((demo || mockClearanceEnabled) && process.env.NODE_ENV === "development") {
+if (cloudDemo || ((demo || mockClearanceEnabled) && process.env.NODE_ENV === "development")) {
   app.use("/api/v1/demo-panel", createDemoPanelRouter(db));
   app.use("/demo-panel", createDemoPanelStaticRouter());
 }
-const sequentialConfig = demo ? employeeDemoSequentialConfig : loadSequentialConfig();
+const sequentialConfig = (demo || cloudDemo) ? employeeDemoSequentialConfig : loadSequentialConfig();
 const employeeService = createEmployeeCaseService(db, {
   ...clearanceOptions.employee,
   ...(sequentialConfig ? { sequentialConfig } : {}),
@@ -131,7 +132,7 @@ app.use(
   requireRole("STUDENT"),
   createStudentRouter(createStudentService(db, {
     ...clearanceOptions.student,
-    ...(mockClearanceEnabled ? { sequentialDataProvider: (sapId: string, tx: StudentMockTransaction) => readStudentMockData(tx, sapId) } : {}),
+    ...((mockClearanceEnabled || cloudDemo) ? { sequentialDataProvider: (sapId: string, tx: StudentMockTransaction) => readStudentMockData(tx, sapId) } : {}),
   }), (req) => req.auth
     ? { userId: req.auth.userId, role: req.auth.role } : undefined),
 );
